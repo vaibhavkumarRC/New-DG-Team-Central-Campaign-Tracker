@@ -133,12 +133,17 @@ def device(user_agent):
     return f'{browser} on {os_name}' if os_name else browser
 
 
+_failures = []   # recent recorder failures: {'at': epoch, 'what': str, 'error': str}
+
+
 def _safe(fn):
     def wrapper(*a, **kw):
         try:
             return fn(*a, **kw)
         except Exception as e:
             print(f'[login-history] {fn.__name__} failed: {e}', flush=True)
+            _failures.append({'at': time.time(), 'what': fn.__name__, 'error': str(e)[:200]})
+            del _failures[:-50]
     wrapper.__name__ = fn.__name__
     return wrapper
 
@@ -245,9 +250,12 @@ def record_admin_action(request, status, session_user, token_ok):
         return
     body = request.get_json(silent=True)
     if path == '/api/check-admin':
-        # Never store the token itself, only whether it was right.
-        ok = token_ok(((body if isinstance(body, dict) else {}).get('token') or '').strip())
-        what = 'Admin mode check: ' + ('token accepted' if ok else 'wrong token')
+        # The page re-checks the saved admin token on EVERY load in Admin View,
+        # so accepted checks are noise (Vaibhav, 30 Nov 2026): record only a
+        # wrong token. Never store the token itself.
+        if token_ok(((body if isinstance(body, dict) else {}).get('token') or '').strip()):
+            return
+        what = 'Admin mode check: wrong token'
     else:
         what = describe(method, path, body)
     hdr = (request.headers.get('X-Admin-Token') or '').strip()
@@ -292,6 +300,43 @@ def payload():
         'counts': {k: len(st[k]) for k in ('signins', 'rejected', 'admin_actions')},
         'retention_days': RETENTION_DAYS,
     }
+
+
+def health(window_h=12):
+    """For health.py (Slack sync message). Returns {'ok_text': str} or
+    {'issues': [...]}. Security events of the last window_h hours (rejected
+    sign-ins, refused admin actions) are reported as warnings. Never raises."""
+    issues = []
+    try:
+        if not owner_emails():
+            issues.append('⚠️ Login History: LOGIN_HISTORY_OWNER not set in Railway — the tab is hidden from everyone')
+        cut_epoch = time.time() - window_h * 3600
+        recent_fail = [f for f in _failures if f['at'] >= cut_epoch]
+        if recent_fail:
+            last = recent_fail[-1]
+            issues.append(f"❌ Login History: {len(recent_fail)} recording failure(s) in the last {window_h} h — last: {last['what']}: {last['error']}")
+        if PATH and os.path.exists(PATH + '.bad'):
+            issues.append('⚠️ Login History: an unreadable login_history.json was set aside as .bad (history restarted from empty)')
+        cut = _iso(_now() - timedelta(hours=window_h))
+        with _lock:
+            st = _load()
+            rej = [r for r in st['rejected'] if r.get('at', '') >= cut]
+            refused = [a for a in st['admin_actions'] if a.get('at', '') >= cut and (
+                       int(a.get('status') or 0) in (401, 403)          # not signed in / wrong token
+                       or 'wrong token' in a.get('what', ''))]          # failed admin-mode check
+            active_7d = sum(1 for p in st['people'].values()
+                            if (p.get('last_seen') or '') >= _iso(_now() - timedelta(days=7)))
+        if rej:
+            who = '; '.join(f"{r.get('email') or 'unknown'} ({r.get('ip') or '?'})" for r in rej[-3:])
+            issues.append(f'⚠️ Security: {len(rej)} rejected sign-in(s) in the last {window_h} h — {who}')
+        if refused:
+            who = '; '.join(f"{a.get('what')} by {a.get('who')} ({a.get('ip') or '?'})" for a in refused[-3:])
+            issues.append(f'⚠️ Security: {len(refused)} refused admin action(s) in the last {window_h} h — {who}'[:340])
+        ok_text = f'Login History {active_7d} active 7d'
+    except Exception as e:
+        issues.append(f'⚠️ health check (login history) crashed: {e}')
+        ok_text = ''
+    return {'issues': issues} if issues else {'ok_text': ok_text}
 
 
 def is_owner(session):

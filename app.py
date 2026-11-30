@@ -1918,7 +1918,9 @@ def _notify_slack_sync():
     ts     = ist.strftime('%d %b %Y, %I:%M %p IST')
 
     try:
-        _h_ok, health_lines = health.build(cache=cache, weekly=weekly_review, coldcalls=cold_calls, history=history, backup_status=_backup_status)
+        _h_ok, health_lines = health.build(cache=cache, weekly=weekly_review, coldcalls=cold_calls, history=history, backup_status=_backup_status,
+                                           sales_pod=globals().get('sales_pod'), login_history=globals().get('login_history'),
+                                           auth_mod=globals().get('auth'))
     except Exception as _he:
         health_lines = [f'🩺 Health: ⚠️ health check crashed: {_he}']
     if fatal:
@@ -5313,7 +5315,8 @@ import health
 @app.route('/api/health')
 @require_admin
 def api_health():
-    ok, lines = health.build(cache=cache, weekly=weekly_review, coldcalls=cold_calls, history=history, backup_status=_backup_status)
+    ok, lines = health.build(cache=cache, weekly=weekly_review, coldcalls=cold_calls, history=history, backup_status=_backup_status,
+                             sales_pod=sales_pod, login_history=login_history, auth_mod=auth)
     return jsonify({'ok': ok, 'lines': lines, 'backup_status': _backup_status})
 
 print('\n' + '='*55)
