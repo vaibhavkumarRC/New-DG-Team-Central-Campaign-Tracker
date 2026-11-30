@@ -21,3 +21,6 @@ meeting_ledger.json
 backups/
 .localdata/
 tests/__pycache__/
+login_history.json
+login_history.json.bad
+login_history.json.tmp

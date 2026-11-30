@@ -224,7 +224,8 @@ def build(*, cache=None, weekly=None, coldcalls=None, history=None, backup_statu
                 issue('❌ Backups: ' + '; '.join(bad)[:300])
             else:
                 n = sum(1 for v in gh.values() if v == 'ok')
-                okbits.append(f'Backups {n}/3')
+                total = sum(1 for k in gh if not k.startswith('_'))   # was a hard-coded /3
+                okbits.append(f'Backups {n}/{total}')
     except Exception as e:
         issue(f'⚠️ health check (backups) crashed: {e}')
 
