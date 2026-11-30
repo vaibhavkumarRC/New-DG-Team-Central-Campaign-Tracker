@@ -248,5 +248,17 @@ class SalesPodActivityTest(unittest.TestCase):
         self.assertEqual(self.c.get('/api/sales-pod/activity?territory=W1&from=2026-11-01&to=2026-11-02').status_code, 403)
 
 
+class SalesPodErrorTest(unittest.TestCase):
+    def test_broken_salesforce_reply_is_502_not_400(self):
+        def soql(q, paginate=True, **kw):
+            return json.loads('')   # JSONDecodeError, a ValueError subclass
+        app = Flask(__name__)
+        sales_pod._cache.clear()
+        sales_pod.init_app(app, soql=soql, data_dir=tempfile.mkdtemp(), admin_token='tok')
+        r = app.test_client().get('/api/sales-pod/territories', headers={'X-Admin-Token': 'tok'})
+        self.assertEqual(r.status_code, 502)
+        self.assertNotIn('Expecting value', r.get_json()['error'])
+
+
 if __name__ == '__main__':
     unittest.main()

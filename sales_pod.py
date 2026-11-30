@@ -82,6 +82,12 @@ _cache = {}        # name → (payload, fetched_epoch)
 IST = timezone(timedelta(hours=5, minutes=30))
 
 
+class BadRequest(ValueError):
+    """A caller mistake (bad territory/date) → HTTP 400. Only this class maps to
+    400: a JSONDecodeError from a broken Salesforce reply is also a ValueError
+    and must surface as 502, not as the caller's fault."""
+
+
 def _tcode(v):
     return v if v else 'none'
 
@@ -503,13 +509,13 @@ def _territory_clause(field, territory):
     if territory == 'none':
         return f'{field} = null'
     if territory not in MAP_CODES:
-        raise ValueError('unknown territory')
+        raise BadRequest('unknown territory')
     return f"{field} = '{territory}'"   # value checked against the fixed list above
 
 
 def activity_payload(territory, frm, to, force=False):
     if not (frm and to):
-        raise ValueError('activity needs a from and a to date')
+        raise BadRequest('activity needs a from and a to date')
     def build():
         from concurrent.futures import ThreadPoolExecutor
         soql = _deps['soql']
@@ -562,7 +568,7 @@ def init_app(app, soql, data_dir, admin_token=None, norm_sdr=None):
                 return jsonify({'error': 'unknown territory'}), 400
             try:
                 return jsonify(fn(t, request.args.get('refresh') == '1'))
-            except ValueError as e:
+            except BadRequest as e:
                 return jsonify({'error': str(e)}), 400
             except Exception as e:
                 print(f'[sales-pod] {request.path} failed: {e}')
@@ -586,7 +592,7 @@ def init_app(app, soql, data_dir, admin_token=None, norm_sdr=None):
             off = int(request.args.get('offset') or 0)
             lim = int(request.args.get('limit') or 100)
         except ValueError:
-            raise ValueError('bad offset/limit')
+            raise BadRequest('bad offset/limit')
         return account_rows_page(t, request.args.get('q') or '', off, lim)
 
     def leads(t, force):
@@ -596,14 +602,14 @@ def init_app(app, soql, data_dir, admin_token=None, norm_sdr=None):
         frm = (request.args.get('from') or '').strip()
         to = (request.args.get('to') or '').strip()
         if (frm and not _valid_date(frm)) or (to and not _valid_date(to)):
-            raise ValueError('dates must be YYYY-MM-DD')
+            raise BadRequest('dates must be YYYY-MM-DD')
         return meetings_payload(t, frm, to, force)
 
     def activity(t, force):
         frm = (request.args.get('from') or '').strip()
         to = (request.args.get('to') or '').strip()
         if not (_valid_date(frm) and _valid_date(to)):
-            raise ValueError('dates must be YYYY-MM-DD')
+            raise BadRequest('dates must be YYYY-MM-DD')
         return activity_payload(t, frm, to, force)
 
     for path, fn in (('/api/sales-pod/territories', territories),
