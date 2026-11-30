@@ -139,12 +139,15 @@ class RecordingTest(unittest.TestCase):
         self.assertEqual([(a['what'], a['who']) for a in acts],
                          [('Added SDR Bad', 'wrong admin token'), ('Added SDR New SDR', 'admin token')])
 
-    def test_check_admin_never_stores_token(self):
+    def test_check_admin_only_wrong_tokens_and_never_stores_token(self):
         with self.app.test_request_context('/api/check-admin', method='POST', json={'token': 'tok'}) as ctx:
+            LH.record_admin_action(ctx.request, 200, None, lambda t: t == 'tok')       # accepted: not recorded
+        self.assertEqual(LH.payload()['admin_actions'], [])
+        with self.app.test_request_context('/api/check-admin', method='POST', json={'token': 'guess-xyz'}) as ctx:
             LH.record_admin_action(ctx.request, 200, None, lambda t: t == 'tok')
         raw = open(os.path.join(self.tmp, 'login_history.json')).read()
-        self.assertNotIn('"tok"', raw)
-        self.assertEqual(LH.payload()['admin_actions'][0]['what'], 'Admin mode check: token accepted')
+        self.assertNotIn('guess-xyz', raw)
+        self.assertEqual(LH.payload()['admin_actions'][0]['what'], 'Admin mode check: wrong token')
 
     def test_damaged_file_is_kept_aside(self):
         path = os.path.join(self.tmp, 'login_history.json')

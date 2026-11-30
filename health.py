@@ -17,6 +17,13 @@ Checks (thresholds per Vaibhav, 19 Sep 2026):
   • Backups                on-volume copy + GitHub push per file → ❌ on failure
   • Supabase keys          live probe of intelligence_dashboard (SUPABASE_SERVICE_KEY)
                            and dg-campaign-history (HISTORY_SUPABASE_KEY) → ❌ on 401/other
+Added 30 Nov 2026 with the two new tabs:
+  • Sign-in gate           off, or a domain other than rapidclaims.ai → ❌
+  • Sales POD tab          live Salesforce test query → ❌ on failure; unknown 2027
+                           Territory value / failed requests in 12 h / bad viewer file → ⚠️
+  • Login History tab      owner variable missing / file set aside → ⚠️; recording
+                           failures → ❌; rejected sign-ins and refused admin actions
+                           in the last 12 h → ⚠️ Security (email/IP listed)
 """
 import json, os, urllib.request, urllib.error
 from datetime import datetime, timezone, timedelta
@@ -52,7 +59,8 @@ def _probe(url, key, timeout=10):
     except Exception as e:
         return str(e)[:200]
 
-def build(*, cache=None, weekly=None, coldcalls=None, history=None, backup_status=None, probe=_probe, now=None):
+def build(*, cache=None, weekly=None, coldcalls=None, history=None, backup_status=None, probe=_probe, now=None,
+          sales_pod=None, login_history=None, auth_mod=None):
     """Return (ok: bool, lines: list[str]) for the Slack message."""
     issues, okbits = [], []
     def issue(text): issues.append(text[:350])
@@ -245,6 +253,31 @@ def build(*, cache=None, weekly=None, coldcalls=None, history=None, backup_statu
             okbits.append('Supabase keys')
     except Exception as e:
         issue(f'⚠️ health check (keys) crashed: {e}')
+
+    # 7. Sign-in gate — standing rule (Vaibhav, 30 Nov 2026): only @rapidclaims.ai
+    #    people may ever enter. Alarm if the gate is off or the domain changed.
+    try:
+        if auth_mod is not None:
+            if not getattr(auth_mod, 'GOOGLE_CLIENT_ID', ''):
+                issue('❌ Sign-in gate OFF — GOOGLE_OAUTH_CLIENT_ID is not set, so the dashboard is open to anyone with the link')
+            elif getattr(auth_mod, 'ALLOWED_DOMAIN', '') != 'rapidclaims.ai':
+                issue(f"❌ Sign-in gate allows @{getattr(auth_mod, 'ALLOWED_DOMAIN', '?')} instead of @rapidclaims.ai (LOGIN_ALLOWED_DOMAIN variable)")
+            else:
+                okbits.append('Sign-in @rapidclaims.ai')
+    except Exception as e:
+        issue(f'⚠️ health check (sign-in gate) crashed: {e}')
+
+    # 8. Sales POD Dashboard tab and 9. Login History tab (30 Nov 2026)
+    for name, mod in (('sales pod', sales_pod), ('login history', login_history)):
+        try:
+            if mod is not None:
+                h = mod.health()
+                for i in h.get('issues', []):
+                    issue(i)
+                if h.get('ok_text'):
+                    okbits.append(h['ok_text'])
+        except Exception as e:
+            issue(f'⚠️ health check ({name}) crashed: {e}')
 
     if issues:
         return False, [f'🩺 *Health: {len(issues)} issue(s) — copy this message to Claude*'] + ['• ' + i for i in issues]

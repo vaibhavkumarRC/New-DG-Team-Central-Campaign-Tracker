@@ -541,6 +541,46 @@ def activity_payload(territory, frm, to, force=False):
             'fetched_at': _fetched_at(f'activity|{territory}|{frm}|{to}')}
 
 
+# ── Health (Slack sync message) ──────────────────────────────────────────────
+_errors = []   # recent route failures: {'at': epoch, 'path': str, 'error': str}
+
+
+def _record_error(path, err):
+    with _lock:
+        _errors.append({'at': time.time(), 'path': path, 'error': str(err)[:200]})
+        del _errors[:-50]
+
+
+def health(window_h=12):
+    """For health.py: one live Salesforce query plus what went wrong recently.
+    Returns {'ok_text': str} or {'issues': [str, ...]}. Never raises."""
+    issues = []
+    try:
+        t = territory_counts(force=True)
+        if t['in_map'] == 0:
+            issues.append('❌ Sales POD tab: no Salesforce account has a 2027 Territory — every territory will show 0')
+        if t['unknown_values']:
+            vals = ', '.join(f'{k} ({v})' for k, v in t['unknown_values'].items())
+            issues.append(f'⚠️ Sales POD tab: new 2027 Territory value(s) in Salesforce the tab does not show: {vals}')
+        ok_text = f"Sales POD {t['in_map']:,} accts"
+    except Exception as e:
+        issues.append(f'❌ Sales POD tab: Salesforce test query failed — {str(e)[:220]}')
+        ok_text = ''
+    cut = time.time() - window_h * 3600
+    with _lock:
+        recent = [e for e in _errors if e['at'] >= cut]
+    if recent:
+        last = recent[-1]
+        issues.append(f"⚠️ Sales POD tab: {len(recent)} request(s) failed in the last {window_h} h — last: {last['path']}: {last['error']}")
+    if ACCESS_PATH and os.path.exists(ACCESS_PATH):
+        try:
+            with open(ACCESS_PATH) as f:
+                json.load(f)
+        except Exception as e:
+            issues.append(f'⚠️ Sales POD tab: viewer list sales_pod_access.json unreadable ({str(e)[:120]}) — only the default viewer can see the tab')
+    return {'issues': issues} if issues else {'ok_text': ok_text}
+
+
 # ── Routes ───────────────────────────────────────────────────────────────────
 def _valid_date(s):
     try:
@@ -572,6 +612,7 @@ def init_app(app, soql, data_dir, admin_token=None, norm_sdr=None):
                 return jsonify({'error': str(e)}), 400
             except Exception as e:
                 print(f'[sales-pod] {request.path} failed: {e}')
+                _record_error(request.path, e)
                 return jsonify({'error': 'Salesforce query failed, try again'}), 502
         wrapper.__name__ = 'sales_pod_' + fn.__name__
         return wrapper
