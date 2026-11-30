@@ -55,6 +55,16 @@ class SalesPodAccessTest(unittest.TestCase):
         self._get('/_as/ted@rapidclaims.ai')
         self.assertTrue(self._get('/api/sales-pod/access').get_json()['allowed'])
 
+    def test_env_viewers(self):
+        os.environ['SALES_POD_VIEWERS'] = ' Second.Viewer@rapidclaims.ai ,'
+        try:
+            self._get('/_as/second.viewer@rapidclaims.ai')
+            self.assertTrue(self._get('/api/sales-pod/access').get_json()['allowed'])
+            self._get('/_as/someone@rapidclaims.ai')
+            self.assertFalse(self._get('/api/sales-pod/access').get_json()['allowed'])
+        finally:
+            os.environ.pop('SALES_POD_VIEWERS', None)
+
     def test_damaged_file_falls_back_to_default_not_open(self):
         with open(os.path.join(self.dir, 'sales_pod_access.json'), 'w') as f:
             f.write('{not json')

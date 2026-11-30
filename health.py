@@ -60,7 +60,7 @@ def _probe(url, key, timeout=10):
         return str(e)[:200]
 
 def build(*, cache=None, weekly=None, coldcalls=None, history=None, backup_status=None, probe=_probe, now=None,
-          sales_pod=None, login_history=None, auth_mod=None):
+          sales_pod=None, login_history=None, auth_mod=None, admin_emails=None):
     """Return (ok: bool, lines: list[str]) for the Slack message."""
     issues, okbits = [], []
     def issue(text): issues.append(text[:350])
@@ -266,6 +266,17 @@ def build(*, cache=None, weekly=None, coldcalls=None, history=None, backup_statu
                 okbits.append('Sign-in @rapidclaims.ai')
     except Exception as e:
         issue(f'⚠️ health check (sign-in gate) crashed: {e}')
+
+    # 7b. Browser admin by email (30 Nov 2026): ADMIN_EMAILS must be set.
+    try:
+        if admin_emails is not None:
+            n = len(admin_emails())
+            if n == 0:
+                issue('⚠️ Admin: ADMIN_EMAILS not set in Railway — nobody can use admin in the browser (scripts still can)')
+            else:
+                okbits.append(f'Admin {n} people')
+    except Exception as e:
+        issue(f'⚠️ health check (admin emails) crashed: {e}')
 
     # 8. Sales POD Dashboard tab and 9. Login History tab (30 Nov 2026)
     for name, mod in (('sales pod', sales_pod), ('login history', login_history)):

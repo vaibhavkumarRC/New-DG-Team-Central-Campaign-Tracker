@@ -13,7 +13,7 @@ VP-Ted, VP-Lisa, Abhishek, Out. Anything whose account has no 2027 Territory
 Access: only the emails in sales_pod_access.json (on the data volume) see the
 tab or get data. Default list = Vaibhav only. Every /api/sales-pod/* data route
 re-checks on the server; hiding the tab button is cosmetic. A valid
-X-Admin-Token is also accepted (headless scripts, admin view).
+X-Admin-Token is accepted only without a browser session (headless scripts).
 
 Sections and his rules:
   Accounts   charts Revenue_Bucket__c, Organization_Type__c, Account_Tier__c,
@@ -124,25 +124,37 @@ def _in_territory(code, territory):
 
 
 # ── Access ───────────────────────────────────────────────────────────────────
+def _env_viewers():
+    """Railway variable SALES_POD_VIEWERS (comma-separated) — added 30 Nov 2026
+    so viewers can be granted without a code change (on Vaibhav's word)."""
+    raw = os.environ.get('SALES_POD_VIEWERS') or ''
+    return [e.strip().lower() for e in raw.split(',') if e.strip()]
+
+
 def _viewers():
+    """Default viewer + SALES_POD_VIEWERS + sales_pod_access.json (if any)."""
+    base = list(DEFAULT_VIEWERS) + _env_viewers()
     try:
         with open(ACCESS_PATH) as f:
             data = json.load(f)
         emails = [str(e).strip().lower() for e in data.get('viewers', []) if str(e).strip()]
-        return emails or list(DEFAULT_VIEWERS)
+        return sorted(set(emails + base))
     except FileNotFoundError:
-        return list(DEFAULT_VIEWERS)
+        return sorted(set(base))
     except Exception as e:
         # A damaged file must not open the tab to everyone: fall back to the
-        # default (Vaibhav only), never to "allow all".
+        # default + the Railway variable, never to "allow all".
         print(f'[sales-pod] access file unreadable ({e}); using default viewers')
-        return list(DEFAULT_VIEWERS)
+        return sorted(set(base))
 
 
 def is_allowed(session, request):
+    """Signed-in browser → the viewer list only (being an admin or holding the
+    admin token does NOT open this tab, 30 Nov 2026). No session (scripts,
+    health checks) → the admin token."""
     user = (session.get('user') or '').strip().lower()
-    if user and user in _viewers():
-        return True
+    if user:
+        return user in _viewers()
     token = (request.headers.get('X-Admin-Token') or '').strip()
     admin = _deps.get('admin_token')
     return bool(admin and token and token == admin)
