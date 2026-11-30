@@ -655,14 +655,35 @@ def _client_ip():
     xff = (request.headers.get('X-Forwarded-For') or '').split(',')[0].strip()
     return xff or (request.remote_addr or '-')
 
+def admin_emails():
+    """Google emails allowed to use admin in the browser (Vaibhav, 30 Nov 2026:
+    two named people). Railway variable ADMIN_EMAILS, comma-separated;
+    unset → nobody gets admin in the browser (fail closed). Read per request so
+    a Railway variable change needs no code change."""
+    raw = os.environ.get('ADMIN_EMAILS') or ''
+    return {e.strip().lower() for e in raw.split(',') if e.strip()}
+
+def is_admin_request():
+    """Who is an admin (30 Nov 2026):
+      • a browser signed in with Google → ONLY if that email is in ADMIN_EMAILS.
+        The admin token does NOT make a signed-in non-admin an admin.
+      • no browser session (scripts, curl, the sync watchers) → the admin token,
+        exactly as before.
+    """
+    from flask import session as _s
+    user = (_s.get('user') or '').strip().lower()
+    if user:
+        return user in admin_emails()
+    token = (request.headers.get('X-Admin-Token') or '').strip()
+    return bool(ADMIN_TOKEN) and bool(token) and token == ADMIN_TOKEN
+
 def require_admin(f):
-    """Decorator: rejects write requests that don't carry the correct admin token."""
+    """Decorator: admin routes need is_admin_request()."""
     @wraps(f)
     def decorated(*args, **kwargs):
-        token = (request.headers.get('X-Admin-Token') or '').strip()
-        if not ADMIN_TOKEN or not token or token != ADMIN_TOKEN:
+        if not is_admin_request():
             print(f'[admin-write] DENIED ip={_client_ip()} {request.method} {request.path}')
-            return jsonify({'error': 'Unauthorized — admin token required'}), 403
+            return jsonify({'error': 'Unauthorized — admin access required'}), 403
         return f(*args, **kwargs)
     return decorated
 
@@ -1920,7 +1941,7 @@ def _notify_slack_sync():
     try:
         _h_ok, health_lines = health.build(cache=cache, weekly=weekly_review, coldcalls=cold_calls, history=history, backup_status=_backup_status,
                                            sales_pod=globals().get('sales_pod'), login_history=globals().get('login_history'),
-                                           auth_mod=globals().get('auth'))
+                                           auth_mod=globals().get('auth'), admin_emails=admin_emails)
     except Exception as _he:
         health_lines = [f'🩺 Health: ⚠️ health check crashed: {_he}']
     if fatal:
@@ -2113,8 +2134,13 @@ def api_data():
 
 @app.route('/api/check-admin', methods=['POST'])
 def api_check_admin():
-    """Validate an admin token sent from the browser."""
-    token = ((request.json or {}).get('token') or '').strip()
+    """Is this browser an admin? Signed in → by email (ADMIN_EMAILS) only, any
+    token in the body is ignored. No session (scripts/tests) → token check."""
+    from flask import session as _s
+    if (_s.get('user') or '').strip():
+        ok = is_admin_request()
+        return jsonify({'ok': ok, 'user': _s.get('user') if ok else None})
+    token = ((request.get_json(silent=True) or {}).get('token') or '').strip()
     return jsonify({'ok': bool(ADMIN_TOKEN) and bool(token) and token == ADMIN_TOKEN})
 
 @app.route('/api/sync', methods=['POST'])
@@ -5316,7 +5342,8 @@ import health
 @require_admin
 def api_health():
     ok, lines = health.build(cache=cache, weekly=weekly_review, coldcalls=cold_calls, history=history, backup_status=_backup_status,
-                             sales_pod=sales_pod, login_history=login_history, auth_mod=auth)
+                             sales_pod=sales_pod, login_history=login_history, auth_mod=auth,
+                             admin_emails=admin_emails)
     return jsonify({'ok': ok, 'lines': lines, 'backup_status': _backup_status})
 
 print('\n' + '='*55)

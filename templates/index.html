@@ -779,7 +779,7 @@ td.wr-drill:hover { background:var(--gold-glow); color:var(--gold); font-weight:
         <div class="header-sub">RapidClaims · Live Salesforce Data</div>
       </div>
     </div>
-    <div id="adminBadge" class="admin-badge-center">🔑 Admin View — Vaibhav</div>
+    <div id="adminBadge" class="admin-badge-center">🔑 Admin View</div>
     <div class="header-right">
       <button class="btn-sync" id="signOutBtn" onclick="location.href='/auth/logout'"
               title="Sign out of the dashboard" style="display:none">↪ Sign out</button>
@@ -2313,24 +2313,27 @@ function authHeaders() {
 }
 
 async function initAdminMode() {
-  const params = new URLSearchParams(window.location.search);
-  const token  = params.get('admin') || sessionStorage.getItem('adminToken') || '';
-  if(!token) { applyAdminMode(false); spCheckAccess(); lhCheckAccess(); return; }
+  /* Since 30 Nov 2026 admin in the browser is decided by the signed-in Google
+     email (Railway ADMIN_EMAILS), not by a token. An old ?admin= link or a
+     token saved in this tab is ignored and wiped. Scripts still use the token. */
+  try { sessionStorage.removeItem('adminToken'); } catch (e) {}
+  const url = new URL(window.location);
+  if (url.searchParams.has('admin')) {
+    url.searchParams.delete('admin');
+    window.history.replaceState({}, '', url);
+  }
+  S.adminToken = '';
   try {
     const r = await fetch('/api/check-admin', {
       method:'POST',
       headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({token})
+      body: '{}'
     });
     const d = await r.json();
     if(d.ok) {
-      S.isAdmin    = true;
-      S.adminToken = token;
-      sessionStorage.setItem('adminToken', token);
-      // Clean token from URL without reload
-      const url = new URL(window.location);
-      url.searchParams.delete('admin');
-      window.history.replaceState({}, '', url);
+      S.isAdmin = true;
+      const badge = q('adminBadge');
+      if (badge && d.user) badge.textContent = '🔑 Admin View — ' + d.user.split('@')[0];
     }
   } catch(e) { /* network error — default to viewer */ }
   applyAdminMode(S.isAdmin);

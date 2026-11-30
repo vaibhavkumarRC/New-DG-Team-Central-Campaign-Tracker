@@ -253,7 +253,11 @@ def record_admin_action(request, status, session_user, token_ok):
         # The page re-checks the saved admin token on EVERY load in Admin View,
         # so accepted checks are noise (Vaibhav, 30 Nov 2026): record only a
         # wrong token. Never store the token itself.
-        if token_ok(((body if isinstance(body, dict) else {}).get('token') or '').strip()):
+        # Since 30 Nov 2026 a signed-in browser is an admin by EMAIL and asks
+        # without a token on every load, so only a token-based attempt from
+        # outside a browser session can be "wrong".
+        tok = ((body if isinstance(body, dict) else {}).get('token') or '').strip()
+        if session_user or not tok or token_ok(tok):
             return
         what = 'Admin mode check: wrong token'
     else:
