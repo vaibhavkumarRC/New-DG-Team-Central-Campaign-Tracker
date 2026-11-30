@@ -22,6 +22,7 @@ REPORTING_SNAPSHOTS_FILE = os.path.join(BASE, 'reporting_snapshots.json')
 SEGMENTS_FILE = os.path.join(DATA_DIR, 'segments.json')
 SDRS_FILE     = os.path.join(DATA_DIR, 'sdrs.json')
 LEDGER_FILE   = os.path.join(DATA_DIR, 'meeting_ledger.json')
+LOGIN_HISTORY_FILE = os.path.join(DATA_DIR, 'login_history.json')   # Login History tab (backup repo is private)
 
 # ── Data durability (Tier 0) ─────────────────────────────────────────────────
 # The critical data files (meeting_ledger.json especially — its meeting
@@ -137,7 +138,7 @@ def backup_data_files():
     import shutil
     stamp = datetime.now().strftime('%Y%m%d_%H%M%S')
     _backup_status.clear(); _backup_status.update({'stamp': stamp, 'local': {}, 'github': {}})
-    for path in (LEDGER_FILE, CAMPS_FILE, SEGMENTS_FILE, SDRS_FILE):
+    for path in (LEDGER_FILE, CAMPS_FILE, SEGMENTS_FILE, SDRS_FILE, LOGIN_HISTORY_FILE):
         base = os.path.basename(path)
         try:
             if not os.path.exists(path):
@@ -179,7 +180,7 @@ def _github_backup(stamp):
     hdrs = {'Authorization': f'Bearer {token}',
             'Accept': 'application/vnd.github+json',
             'User-Agent': 'dg-dashboard-backup'}
-    for path in (LEDGER_FILE, CAMPS_FILE, SEGMENTS_FILE, SDRS_FILE):
+    for path in (LEDGER_FILE, CAMPS_FILE, SEGMENTS_FILE, SDRS_FILE, LOGIN_HISTORY_FILE):
         if not os.path.exists(path):
             continue
         try:
@@ -676,6 +677,16 @@ def _log_admin_writes(resp):
                                                  or request.headers.get('X-Admin-Token')):
             print(f'[admin-write] ip={_client_ip()} {request.method} {request.path} -> {resp.status_code} '
                   f'ua={(request.headers.get("User-Agent") or "-")[:60]!r}')
+    except Exception:
+        pass
+    # Login History tab: every write to /api/* (read-only chart POSTs are
+    # skipped inside). Never raises; the admin token itself is never stored.
+    try:
+        import login_history
+        from flask import session as _session
+        login_history.record_admin_action(
+            request, resp.status_code, _session.get('user'),
+            lambda t: bool(ADMIN_TOKEN) and bool(t) and t == ADMIN_TOKEN)
     except Exception:
         pass
     return resp
@@ -5285,8 +5296,10 @@ sales_pod.init_app(app, soql=soql, data_dir=DATA_DIR, admin_token=ADMIN_TOKEN,
                    norm_sdr=norm_sdr)
 
 # ── Google sign-in gate (rapidclaims.ai accounts; off until env var set) ─────
+import login_history
+login_history.init_app(app, data_dir=DATA_DIR)   # Login History tab (owner only)
 import auth
-auth.init_app(app, admin_token=ADMIN_TOKEN)
+auth.init_app(app, admin_token=ADMIN_TOKEN, events=login_history)
 
 # ── Campaign history writer (dg-campaign-history Supabase project) ───────────
 # Enabled only when HISTORY_SUPABASE_URL + HISTORY_SUPABASE_KEY are set; unset = off.

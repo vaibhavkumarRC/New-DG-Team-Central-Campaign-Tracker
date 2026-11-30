@@ -383,6 +383,11 @@ tfoot td {
 .sp-tbl td.sp-name { color:var(--text); font-weight:600; white-space:normal; min-width:220px; }
 .sp-dim { color:var(--text-dim); }
 .sp-yes { color:var(--green); font-weight:700; }
+/* ── LOGIN HISTORY ── reuses the sp-* table/tile styles */
+.lh-amber { border-color:var(--amber) !important; }
+.lh-amber .sp-kpi-n { color:var(--amber); }
+.lh-new { color:var(--amber); font-weight:700; }
+.lh-bad { color:var(--red, #e5484d); font-weight:700; }
 .sp-kpi-wide { min-width:190px; }
 .sp-split { font-size:11px; color:var(--text-muted); margin-top:4px; white-space:nowrap; }
 .sp-split b { color:var(--text-secondary); }
@@ -802,6 +807,7 @@ td.wr-drill:hover { background:var(--gold-glow); color:var(--gold); font-weight:
     <button class="tab-btn" data-tab="weekly-review">🗓️ Weekly Review</button>
     <button class="tab-btn" data-tab="weekly-deepdive">🔎 Weekly Deep Dive</button>
     <button class="tab-btn" data-tab="sales-pod" id="salesPodTabBtn" style="display:none">🧭 Sales POD Dashboard</button>
+    <button class="tab-btn" data-tab="login-history" id="loginHistoryTabBtn" style="display:none">🔐 Login History</button>
     <button class="tab-btn" data-tab="manage">⚙️ Manage</button>
   </div>
 </nav>
@@ -1681,6 +1687,11 @@ td.wr-drill:hover { background:var(--gold-glow); color:var(--gold); font-weight:
     <div id="spRoot"></div>
   </div>
 
+  <!-- ── LOGIN HISTORY ── owner only (LOGIN_HISTORY_OWNER); rendered by lhRender() -->
+  <div id="tab-login-history" class="tab-panel">
+    <div id="lhRoot"></div>
+  </div>
+
   <div id="tab-manage" class="tab-panel">
     <div class="manage-layout">
       <div class="form-card">
@@ -2304,7 +2315,7 @@ function authHeaders() {
 async function initAdminMode() {
   const params = new URLSearchParams(window.location.search);
   const token  = params.get('admin') || sessionStorage.getItem('adminToken') || '';
-  if(!token) { applyAdminMode(false); spCheckAccess(); return; }
+  if(!token) { applyAdminMode(false); spCheckAccess(); lhCheckAccess(); return; }
   try {
     const r = await fetch('/api/check-admin', {
       method:'POST',
@@ -2324,6 +2335,7 @@ async function initAdminMode() {
   } catch(e) { /* network error — default to viewer */ }
   applyAdminMode(S.isAdmin);
   spCheckAccess();
+  lhCheckAccess();
 }
 
 function applyAdminMode(isAdmin) {
@@ -2836,6 +2848,110 @@ function spRender() {
   if (focusId) { const e = q(focusId); if (e) { e.focus(); try { e.setSelectionRange(caret, caret); } catch (_) {} } }
 }
 
+/* ══ LOGIN HISTORY TAB ═══════════════════════════════════════════════════════
+   Owner only: the server checks the signed-in Google email against the
+   LOGIN_HISTORY_OWNER variable on every request (login_history.py). Fields are
+   exactly Vaibhav's 30 Nov choices; no tab tracking. Times shown in IST. */
+const LH = { data: null, err: '', loading: false, q: { people: '', signins: '', rejected: '', admin: '' } };
+const lhEsc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+function lhIst(iso) {
+  if (!iso) return '';
+  const d = new Date(Date.parse(iso) + 5.5 * 3600 * 1000);
+  return d.toISOString().slice(0, 16).replace('T', ' ');
+}
+
+async function lhCheckAccess() {
+  const btn = q('loginHistoryTabBtn');
+  if (!btn) return;
+  try {
+    const r = await fetch('/api/login-history/access');
+    const j = r.ok ? await r.json() : {};
+    btn.style.display = j.allowed ? '' : 'none';
+  } catch (e) { btn.style.display = 'none'; }
+}
+
+function lhInit() {
+  const root = q('lhRoot');
+  if (!root || root.dataset.rendered === '1') return;   // survive the 10s poll
+  root.dataset.rendered = '1';
+  lhLoad();
+}
+
+async function lhLoad() {
+  LH.loading = true; LH.err = ''; lhRender();
+  try {
+    const r = await fetch('/api/login-history');
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status));
+    LH.data = j;
+  } catch (e) { LH.err = e.message || String(e); }
+  LH.loading = false; lhRender();
+}
+
+function lhTable(key, title, sub, cols, rows, cellFn) {
+  const t = (LH.q[key] || '').trim().toLowerCase();
+  const shown = t ? rows.filter(r => JSON.stringify(r).toLowerCase().includes(t)) : rows;
+  return `<div class="sp-section" style="margin-top:26px">${lhEsc(title)}</div><div class="sp-sub">${sub}</div>
+    <div class="sp-tbl-bar" style="margin-top:8px"><input id="lhSearch_${key}" class="sp-search" placeholder="Search…" value="${lhEsc(LH.q[key])}"
+      oninput="LH.q['${key}']=this.value;lhRenderTable('${key}')"><span class="sp-sub" id="lhCount_${key}">${shown.length} rows</span></div>
+    <div id="lhTbl_${key}">${lhTableBody(cols, shown, cellFn)}</div>`;
+}
+function lhTableBody(cols, rows, cellFn) {
+  if (!rows.length) return `<div class="sp-sub">Nothing recorded yet.</div>`;
+  return `<div class="table-wrap" style="max-height:420px;overflow:auto"><table class="sp-tbl"><thead><tr>${cols.map(c => `<th>${c}</th>`).join('')}</tr></thead>
+    <tbody>${rows.map(r => `<tr>${cellFn(r).map(c => `<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+}
+const LH_TABLES = {
+  people:   { src: d => d.people, cols: ['Email', 'Name', 'First seen', 'Last sign-in', 'Last seen'],
+              cells: r => [`<b>${lhEsc(r.email)}</b>`, lhEsc(r.name) || '<span class="sp-dim">—</span>', lhIst(r.first_seen),
+                           lhIst(r.last_signin) || '<span class="sp-dim">before history started</span>', lhIst(r.last_seen)] },
+  signins:  { src: d => d.signins, cols: ['Time (IST)', 'Email', 'IP', 'Browser + device', 'New device'],
+              cells: r => [lhIst(r.at), lhEsc(r.email), lhEsc(r.ip), lhEsc(r.device), r.new_device ? '<span class="lh-new">New</span>' : ''] },
+  rejected: { src: d => d.rejected, cols: ['Time (IST)', 'Email tried', 'IP', 'Browser + device', 'Reason'],
+              cells: r => [lhIst(r.at), lhEsc(r.email) || '<span class="sp-dim">unknown</span>', lhEsc(r.ip), lhEsc(r.device), lhEsc(r.reason)] },
+  admin:    { src: d => d.admin_actions, cols: ['Time (IST)', 'What', 'Who', 'IP', 'Result'],
+              cells: r => [lhIst(r.at), lhEsc(r.what), lhEsc(r.who), lhEsc(r.ip),
+                           r.status < 400 ? `<span class="sp-yes">OK</span>` : `<span class="lh-bad">Refused (${r.status})</span>`] },
+};
+function lhRenderTable(key) {
+  const el = q('lhTbl_' + key), T = LH_TABLES[key];
+  if (!el || !LH.data) return;
+  const rows = T.src(LH.data), t = (LH.q[key] || '').trim().toLowerCase();
+  const shown = t ? rows.filter(r => JSON.stringify(r).toLowerCase().includes(t)) : rows;
+  el.innerHTML = lhTableBody(T.cols, shown, T.cells);
+  const c = q('lhCount_' + key); if (c) c.textContent = `${shown.length} rows`;
+}
+
+function lhRender() {
+  const root = q('lhRoot');
+  if (!root) return;
+  let h = `<div class="sp-head"><div class="section-title">Login History</div>
+    <button class="chip" onclick="lhLoad()" ${LH.loading ? 'disabled' : ''}>${LH.loading ? 'Loading…' : '↻ Refresh'}</button></div>
+    <div class="sp-sub">Only you can see this tab. Times in IST. Records are kept 12 months. "Last seen" is the last time the person had the dashboard open
+      (updated at most every 5 minutes). Tabs people open are not tracked.</div>`;
+  if (LH.err) h += `<div class="sp-warn">Could not load: ${lhEsc(LH.err)}</div>`;
+  const d = LH.data;
+  if (d) {
+    const t = d.tiles;
+    h += `<div class="sp-kpis" style="margin-top:12px">
+      <div class="sp-kpi"><div class="sp-kpi-l">Active today</div><div class="sp-kpi-n">${t.active_today}</div></div>
+      <div class="sp-kpi"><div class="sp-kpi-l">Active last 7 days</div><div class="sp-kpi-n">${t.active_7d}</div></div>
+      <div class="sp-kpi"><div class="sp-kpi-l">Active last 30 days</div><div class="sp-kpi-n">${t.active_30d}</div></div>
+      <div class="sp-kpi ${t.rejected_month > 0 ? 'lh-amber' : ''}"><div class="sp-kpi-l">Rejected sign-ins this month</div><div class="sp-kpi-n">${t.rejected_month}</div></div></div>`;
+    const T = LH_TABLES;
+    h += lhTable('people', 'People', 'Everyone who has signed in or opened the dashboard since history started.', T.people.cols, T.people.src(d), T.people.cells);
+    h += lhTable('signins', 'Sign-in log', 'Each successful Google sign-in, newest first. "New" = a browser + device this person had not used before.', T.signins.cols, T.signins.src(d), T.signins.cells);
+    h += lhTable('rejected', 'Rejected sign-ins', 'Attempts the dashboard refused, e.g. a Google account outside @rapidclaims.ai.', T.rejected.cols, T.rejected.src(d), T.rejected.cells);
+    h += lhTable('admin', 'Admin actions', 'Every change made to the dashboard: campaigns, SDRs, segments, syncs, admin-mode checks. Chart and drill-down requests are not changes and are not listed.', T.admin.cols, T.admin.src(d), T.admin.cells);
+  } else if (LH.loading) {
+    h += `<div class="sp-sub" style="margin-top:14px">Loading…</div>`;
+  }
+  const act = document.activeElement, fid = act && act.id && act.id.startsWith('lhSearch_') ? act.id : null;
+  const caret = fid ? act.selectionStart : null;
+  root.innerHTML = h;
+  if (fid) { const e = q(fid); if (e) { e.focus(); try { e.setSelectionRange(caret, caret); } catch (_) {} } }
+}
+
 /* Reveal the Sign out button only when a session actually exists, so the
    button never appears on deployments running with the gate disabled. */
 (async function () {
@@ -2885,6 +3001,7 @@ function renderCurrentTab() {
   if(S.activeTab==='weekly-review') wrInit();
   if(S.activeTab==='weekly-deepdive') wdInit();
   if(S.activeTab==='sales-pod') spInit();
+  if(S.activeTab==='login-history') lhInit();
   if(S.activeTab==='manage')    renderManage();
 }
 function renderAll() { renderDashboard(); renderCampaigns(); renderSDR(); renderManage(); }

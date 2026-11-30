@@ -81,13 +81,20 @@ async function onCredential(resp) {
 </body></html>"""
 
 
-def _verify_google_token(credential):
-    """ID token → verified @ALLOWED_DOMAIN email, or ValueError.
-    verify_oauth2_token checks the signature against Google's published
-    certs, the expiry, the issuer, and aud == our client ID; the explicit
-    domain check below is ours."""
+def _rejection(msg, email=''):
+    """ValueError carrying the email that was tried (for Login History)."""
+    e = ValueError(msg)
+    e.email_tried = email
+    return e
+
+
+def _verify_google_token_info(credential):
+    """ID token → (verified @ALLOWED_DOMAIN email, Google display name), or
+    ValueError. verify_oauth2_token checks the signature against Google's
+    published certs, the expiry, the issuer, and aud == our client ID; the
+    explicit domain check below is ours."""
     if not credential:
-        raise ValueError('missing credential')
+        raise _rejection('missing credential')
     from google.oauth2 import id_token as g_id_token
     from google.auth.transport.requests import Request as GAuthRequest
     try:
@@ -95,17 +102,34 @@ def _verify_google_token(credential):
             credential, GAuthRequest(), GOOGLE_CLIENT_ID,
             clock_skew_in_seconds=10)
     except Exception as e:
-        raise ValueError(f'token verification failed: {e}')
-    if info.get('email_verified') not in (True, 'true'):
-        raise ValueError('email not verified')
+        raise _rejection(f'token verification failed: {e}')
     email = (info.get('email') or '').strip().lower()
+    if info.get('email_verified') not in (True, 'true'):
+        raise _rejection('email not verified', email)
     if (info.get('hd') != ALLOWED_DOMAIN
             or not email.endswith('@' + ALLOWED_DOMAIN)):
-        raise ValueError(f'only @{ALLOWED_DOMAIN} accounts are allowed')
-    return email
+        raise _rejection(f'only @{ALLOWED_DOMAIN} accounts are allowed', email)
+    return email, (info.get('name') or '').strip()
 
 
-def init_app(app, admin_token=''):
+def _verify_google_token(credential):
+    """ID token → verified @ALLOWED_DOMAIN email, or ValueError."""
+    return _verify_google_token_info(credential)[0]
+
+
+def _event(events, name, *args):
+    """Report to Login History; a logging failure never blocks sign-in."""
+    if events is None:
+        return
+    try:
+        getattr(events, name)(*args)
+    except Exception as e:
+        print(f'[auth] login-history {name} failed: {e}', flush=True)
+
+
+def init_app(app, admin_token='', events=None):
+    """events: optional Login History recorder (record_signin,
+    record_rejected, touch). None = no recording."""
     if not GOOGLE_CLIENT_ID:
         print('[auth] GOOGLE_OAUTH_CLIENT_ID not set — login gate DISABLED')
         return
@@ -132,10 +156,11 @@ def init_app(app, admin_token=''):
     @app.route('/auth/session', methods=['POST'])
     def auth_session():
         try:
-            email = _verify_google_token(
+            email, name = _verify_google_token_info(
                 (request.get_json(silent=True) or {}).get('credential'))
         except ValueError as e:
             print(f'[auth] rejected sign-in: {e}', flush=True)
+            _event(events, 'record_rejected', getattr(e, 'email_tried', ''), str(e), request)
             return jsonify({'ok': False, 'error': str(e)}), 403
         except Exception as e:
             # Anything not a ValueError (missing dependency, Google's cert
@@ -144,12 +169,14 @@ def init_app(app, admin_token=''):
             # as "Unexpected token '<'". Keep the response JSON so the user
             # sees something actionable and the cause reaches the logs.
             print(f'[auth] sign-in ERROR ({type(e).__name__}): {e}', flush=True)
+            _event(events, 'record_rejected', '', f'sign-in error on our side ({type(e).__name__})', request)
             return jsonify({'ok': False,
                             'error': 'sign-in is temporarily unavailable — '
                                      'please tell the dashboard admin'}), 500
         session.permanent = True
         session['user'] = email
         print(f'[auth] signed in: {email}', flush=True)
+        _event(events, 'record_signin', email, name, request)
         return jsonify({'ok': True, 'user': email})
 
     @app.route('/auth/whoami')
@@ -168,6 +195,7 @@ def init_app(app, admin_token=''):
     @app.before_request
     def _login_gate():
         if session.get('user'):
+            _event(events, 'touch', session.get('user'))   # "last seen", throttled
             return None
         # Headless admin callers (curl, scripts hitting /api/sync, campaign
         # CRUD, …) authenticate per-request with X-Admin-Token and have no
