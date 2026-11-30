@@ -5279,6 +5279,11 @@ weekly_review.init_app(app, soql=soql, norm_sdr=norm_sdr,
                              'parse_summary': _parse_summary,
                              'parse_next_steps': _parse_next_steps})
 
+# ── Sales POD Dashboard tab (email allow-list; replaces the old Vercel site) ──
+import sales_pod
+sales_pod.init_app(app, soql=soql, data_dir=DATA_DIR, admin_token=ADMIN_TOKEN,
+                   norm_sdr=norm_sdr)
+
 # ── Google sign-in gate (rapidclaims.ai accounts; off until env var set) ─────
 import auth
 auth.init_app(app, admin_token=ADMIN_TOKEN)
