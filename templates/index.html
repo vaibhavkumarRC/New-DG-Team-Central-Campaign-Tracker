@@ -353,6 +353,40 @@ tfoot td {
 .pct-mid   { background:rgba(245,158,11,0.12); color:var(--amber); }
 .pct-low   { background:var(--surface3); color:var(--text-dim); }
 
+/* ── SALES POD DASHBOARD ── tokens only, so light and dark both work */
+.sp-head { display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:8px; margin-bottom:6px; }
+.sp-sub  { font-size:12px; color:var(--text-muted); line-height:1.5; }
+.sp-side { margin-top:14px; }
+.sp-side-label { font-size:11px; font-weight:700; letter-spacing:.06em; text-transform:uppercase;
+  color:var(--text-muted); margin-bottom:6px; }
+.sp-chips { display:flex; flex-wrap:wrap; gap:6px; }
+.sp-chips .chip b { color:var(--text); font-variant-numeric:tabular-nums; margin-left:4px; }
+.sp-chips .chip.active b { color:var(--gold); }
+.sp-card { background:var(--surface); border:1px solid var(--border); border-radius:var(--radius-lg);
+  padding:18px 20px; margin-top:16px; }
+.sp-sel-title { font-size:16px; font-weight:700; color:var(--text); }
+.sp-warn { margin-top:10px; font-size:12px; color:var(--amber); }
+.sp-section { font-size:13px; font-weight:700; letter-spacing:.04em; text-transform:uppercase; color:var(--gold); margin:16px 0 8px; }
+.sp-kpis { display:flex; flex-wrap:wrap; gap:10px; }
+.sp-kpi { background:var(--surface2); border:1px solid var(--border); border-radius:var(--radius); padding:10px 16px; min-width:160px; }
+.sp-kpi-l { font-size:11px; color:var(--text-muted); font-weight:600; }
+.sp-kpi-n { font-size:24px; font-weight:800; color:var(--text); font-variant-numeric:tabular-nums; }
+.sp-kpi-p { font-size:11px; color:var(--text-muted); }
+.sp-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(300px,1fr)); gap:12px; margin-top:12px; }
+.sp-tbl-bar { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin-bottom:8px; }
+.sp-search { flex:1; min-width:200px; max-width:360px; padding:7px 10px; border-radius:var(--radius); border:1px solid var(--border);
+  background:var(--surface2); color:var(--text); font-size:12px; }
+.sp-tbl { width:100%; border-collapse:collapse; font-size:12px; }
+.sp-tbl th { position:sticky; top:0; background:var(--surface2); color:var(--text-muted); font-weight:700; text-align:left;
+  padding:7px 8px; white-space:nowrap; border-bottom:1px solid var(--border); }
+.sp-tbl td { padding:6px 8px; border-bottom:1px solid var(--border); color:var(--text-secondary); white-space:nowrap; }
+.sp-tbl td.sp-name { color:var(--text); font-weight:600; white-space:normal; min-width:220px; }
+.sp-dim { color:var(--text-dim); }
+.sp-yes { color:var(--green); font-weight:700; }
+.sp-kpi-wide { min-width:190px; }
+.sp-split { font-size:11px; color:var(--text-muted); margin-top:4px; white-space:nowrap; }
+.sp-split b { color:var(--text-secondary); }
+
 /* ── WEEKLY REVIEW / WEEKLY DEEP DIVE ──────────────────────────────────────
    Scoped with a wr- prefix rather than reusing .kpi-label/.kpi-sub: those
    hardcode #C8D8EC / #8AAAC8 with no light-theme override, which is close to
@@ -767,6 +801,7 @@ td.wr-drill:hover { background:var(--gold-glow); color:var(--gold); font-weight:
     <button class="tab-btn" data-tab="reporting">📈 SDR Reporting 2026 (MQL/SQL/S1)</button>
     <button class="tab-btn" data-tab="weekly-review">🗓️ Weekly Review</button>
     <button class="tab-btn" data-tab="weekly-deepdive">🔎 Weekly Deep Dive</button>
+    <button class="tab-btn" data-tab="sales-pod" id="salesPodTabBtn" style="display:none">🧭 Sales POD Dashboard</button>
     <button class="tab-btn" data-tab="manage">⚙️ Manage</button>
   </div>
 </nav>
@@ -1641,6 +1676,11 @@ td.wr-drill:hover { background:var(--gold-glow); color:var(--gold); font-weight:
     <div id="wdRoot"></div>
   </div>
 
+  <!-- ── SALES POD DASHBOARD ── allow-list only; rendered by spRender() -->
+  <div id="tab-sales-pod" class="tab-panel">
+    <div id="spRoot"></div>
+  </div>
+
   <div id="tab-manage" class="tab-panel">
     <div class="manage-layout">
       <div class="form-card">
@@ -2264,7 +2304,7 @@ function authHeaders() {
 async function initAdminMode() {
   const params = new URLSearchParams(window.location.search);
   const token  = params.get('admin') || sessionStorage.getItem('adminToken') || '';
-  if(!token) { applyAdminMode(false); return; }
+  if(!token) { applyAdminMode(false); spCheckAccess(); return; }
   try {
     const r = await fetch('/api/check-admin', {
       method:'POST',
@@ -2283,6 +2323,7 @@ async function initAdminMode() {
     }
   } catch(e) { /* network error — default to viewer */ }
   applyAdminMode(S.isAdmin);
+  spCheckAccess();
 }
 
 function applyAdminMode(isAdmin) {
@@ -2467,6 +2508,334 @@ function startCountdown() {
   };
 })();
 
+/* ══ SALES POD DASHBOARD TAB ═════════════════════════════════════════════════
+   Visible only to emails on the server-side allow-list (sales_pod.py). Hiding
+   the button is cosmetic: every /api/sales-pod/* data route checks again.
+   PODs = Salesforce Account field Territory_2027__c (Vaibhav's choice, 30 Nov);
+   'none' = accounts/leads with no 2027 Territory ("Not in 2027 map").
+   Every rule behind a number is documented at the top of sales_pod.py. */
+const SP = {
+  data: null, loading: false, sel: 'all', err: '',
+  acc: null, accFor: '', accErr: '',
+  tbl: { q: '', rows: [], total: 0, for: '', loading: false, err: '' },
+  leads: null, leadsFor: '', leadsErr: '',
+  mtg: null, mtgKey: '', mtgErr: '', period: 'ytd', cFrom: '', cTo: '', mq: '', mshow: 100,
+  act: null, actKey: '', actErr: '',
+};
+/* Own escape: the shared escHtml() turns '' into '—', which would land in input values. */
+const spEsc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const spFmt = n => Number(n || 0).toLocaleString('en-US');
+const spMoney = n => '$' + (Number(n || 0) >= 1e6 ? (Number(n) / 1e6).toFixed(1) + 'M' : spFmt(Math.round(n || 0)));
+
+function spHeaders() { return S.isAdmin && S.adminToken ? { 'X-Admin-Token': S.adminToken } : {}; }
+
+async function spGet(path, params) {
+  const qs = new URLSearchParams(params || {}).toString();
+  const r = await fetch(path + (qs ? '?' + qs : ''), { headers: spHeaders() });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status));
+  return j;
+}
+
+async function spCheckAccess() {
+  const btn = q('salesPodTabBtn');
+  if (!btn) return;
+  try {
+    const r = await fetch('/api/sales-pod/access', { headers: spHeaders() });
+    const j = r.ok ? await r.json() : {};
+    btn.style.display = j.allowed ? '' : 'none';
+    if (j.allowed && (location.hash || '').startsWith('#sales-pod')) switchTab('sales-pod');
+  } catch (e) { btn.style.display = 'none'; }
+}
+
+function spInit() {
+  const root = q('spRoot');
+  if (!root) return;
+  if (root.dataset.rendered === '1') return;   // survive the 10s poll
+  root.dataset.rendered = '1';
+  spLoad(false);
+}
+
+async function spLoad(refresh) {
+  SP.loading = true; SP.err = ''; spRender();
+  try { SP.data = await spGet('/api/sales-pod/territories', refresh ? { refresh: 1 } : {}); }
+  catch (e) { SP.err = e.message || String(e); }
+  SP.loading = false; spRender();
+  spLoadSections(refresh);
+}
+
+function spLoadSections(refresh) {
+  spLoadAccounts(refresh); spLoadLeads(refresh); spLoadMeetings(refresh); spLoadActivity(refresh);
+}
+
+function spPick(code) {
+  SP.sel = code; SP.tbl.q = ''; SP.mq = ''; SP.mshow = 100;
+  spRender(); spLoadSections(false);
+}
+
+/* ── period (IST calendar dates) ── */
+function spIstToday() { return new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().slice(0, 10); }
+function spRange() {
+  const t = spIstToday(), y = +t.slice(0, 4), m = +t.slice(5, 7);
+  if (SP.period === 'ytd') return [`${y}-01-01`, t];
+  if (SP.period === 'qtd') return [`${y}-${String(Math.floor((m - 1) / 3) * 3 + 1).padStart(2, '0')}-01`, t];
+  if (SP.period === '30d') {
+    const d = new Date(Date.parse(t + 'T00:00:00Z') - 29 * 86400000);
+    return [d.toISOString().slice(0, 10), t];
+  }
+  return [SP.cFrom, SP.cTo];
+}
+function spSetPeriod(p) { SP.period = p; SP.mshow = 100; if (p !== 'custom') { spLoadMeetings(false); spLoadActivity(false); } spRender(); }
+function spCustom() {
+  SP.cFrom = q('spFrom')?.value || ''; SP.cTo = q('spTo')?.value || '';
+  if (SP.cFrom && SP.cTo) { spLoadMeetings(false); spLoadActivity(false); }
+}
+
+/* ── loaders (each ignores a reply that arrives after a newer pick) ── */
+async function spLoadAccounts(refresh) {
+  const t = SP.sel; SP.accErr = '';
+  try {
+    const j = await spGet('/api/sales-pod/accounts', Object.assign({ territory: t }, refresh ? { refresh: 1 } : {}));
+    if (SP.sel !== t) return;
+    SP.acc = j; SP.accFor = t;
+  } catch (e) { if (SP.sel === t) SP.accErr = e.message || String(e); }
+  spRender();
+  spLoadRows(true);
+}
+
+async function spLoadRows(reset) {
+  const t = SP.sel, qq = SP.tbl.q;
+  const offset = reset ? 0 : SP.tbl.rows.length;
+  SP.tbl.loading = true; SP.tbl.err = ''; spRenderTableBody();
+  try {
+    const j = await spGet('/api/sales-pod/account-rows', { territory: t, q: qq, offset, limit: 100 });
+    if (SP.sel !== t || SP.tbl.q !== qq) return;
+    SP.tbl.rows = reset ? j.rows : SP.tbl.rows.concat(j.rows);
+    SP.tbl.total = j.total; SP.tbl.for = t;
+  } catch (e) { SP.tbl.err = e.message || String(e); }
+  SP.tbl.loading = false; spRenderTableBody();
+}
+
+let _spSearchTimer = null;
+function spSearch(v) {
+  SP.tbl.q = v;
+  clearTimeout(_spSearchTimer);
+  _spSearchTimer = setTimeout(() => spLoadRows(true), 300);
+}
+
+async function spLoadLeads(refresh) {
+  const t = SP.sel; SP.leadsErr = '';
+  try {
+    const j = await spGet('/api/sales-pod/leads', Object.assign({ territory: t }, refresh ? { refresh: 1 } : {}));
+    if (SP.sel !== t) return;
+    SP.leads = j; SP.leadsFor = t;
+  } catch (e) { if (SP.sel === t) SP.leadsErr = e.message || String(e); }
+  spRender();
+}
+
+async function spLoadMeetings(refresh) {
+  const [from, to] = spRange();
+  const key = `${SP.sel}|${from}|${to}`;
+  SP.mtgErr = '';
+  try {
+    const j = await spGet('/api/sales-pod/meetings', Object.assign({ territory: SP.sel, from, to }, refresh ? { refresh: 1 } : {}));
+    const [f2, t2] = spRange();
+    if (`${SP.sel}|${f2}|${t2}` !== key) return;
+    SP.mtg = j; SP.mtgKey = key;
+  } catch (e) { SP.mtgErr = e.message || String(e); }
+  spRender();
+}
+
+async function spLoadActivity(refresh) {
+  const [from, to] = spRange();
+  if (!from || !to) return;
+  const key = `${SP.sel}|${from}|${to}`;
+  SP.actErr = '';
+  try {
+    const j = await spGet('/api/sales-pod/activity', Object.assign({ territory: SP.sel, from, to }, refresh ? { refresh: 1 } : {}));
+    const [f2, t2] = spRange();
+    if (`${SP.sel}|${f2}|${t2}` !== key) return;
+    SP.act = j; SP.actKey = key;
+  } catch (e) { SP.actErr = e.message || String(e); }
+  spRender();
+}
+
+/* ── shared pieces ── */
+function spBarCard(label, field, filled, total, items) {
+  const max = Math.max(1, ...items.map(i => i[1]));
+  const known = items.filter(i => i[0] !== '__unknown__'), unk = items.filter(i => i[0] === '__unknown__');
+  const shown = known.slice(0, 12).concat(unk), rest = known.slice(12);
+  return `<div class="wr-card"><div class="wr-card-title">${spEsc(label)}</div>
+    <div class="wr-cov">${spEsc(field)} · filled on ${spFmt(filled)} of ${spFmt(total)}</div>` +
+    shown.map(([k, n]) => `<div class="wr-bar ${k === '__unknown__' ? 'is-unknown' : ''}"><div class="wr-bar-key" title="${spEsc(wdVal(k))}">${spEsc(wdVal(k))}</div>
+      <div class="wr-bar-track"><div class="wr-bar-fill" style="width:${(n / max * 100).toFixed(1)}%"></div></div><div class="wr-bar-n">${spFmt(n)}</div></div>`).join('') +
+    (rest.length ? `<div class="wr-cov" style="margin:6px 0 0">+ ${rest.length} more values, ${spFmt(rest.reduce((s, i) => s + i[1], 0))} in total</div>` : '') +
+    `</div>`;
+}
+const spCell = v => v ? spEsc(v) : '<span class="sp-dim">—</span>';
+const spTerr = c => c === 'none' ? 'Not in map' : c;
+
+/* ── Accounts ── */
+function spAccountsHtml() {
+  if (SP.accErr) return `<div class="sp-warn">Accounts could not load: ${spEsc(SP.accErr)}</div>`;
+  if (!SP.acc || SP.accFor !== SP.sel)
+    return `<div class="sp-sub" style="margin-top:14px">Loading accounts from Salesforce…${SP.sel === 'none' ? ' (about 35,000 accounts, this can take 20 seconds the first time)' : ''}</div>`;
+  const a = SP.acc;
+  let h = `<div class="sp-kpis"><div class="sp-kpi"><div class="sp-kpi-l">Accounts</div><div class="sp-kpi-n">${spFmt(a.total)}</div></div>
+    <div class="sp-kpi"><div class="sp-kpi-l">With an open deal (S1–S5)</div><div class="sp-kpi-n">${spFmt(a.open_deal_accounts)}</div></div></div>
+    <div class="sp-grid">`;
+  a.breakdowns.forEach(b => { h += spBarCard(b.label, b.field, b.filled, a.total, b.items); });
+  h += `</div><div style="margin-top:16px"><div class="sp-tbl-bar"><input id="spAccSearch" class="sp-search" placeholder="Search accounts, owners, states…"
+      value="${spEsc(SP.tbl.q)}" oninput="spSearch(this.value)"><span class="sp-sub" id="spTblCount"></span></div>
+    <div id="spTableBody"></div></div>`;
+  return h;
+}
+
+function spRenderTableBody() {
+  const el = q('spTableBody');
+  if (!el) return;
+  const T = SP.tbl, cnt = q('spTblCount');
+  if (cnt) cnt.textContent = T.for === SP.sel ? `${spFmt(T.total)} accounts${T.q ? ' match' : ''}` : '';
+  if (T.err) { el.innerHTML = `<div class="sp-warn">Table could not load: ${spEsc(T.err)}</div>`; return; }
+  if (T.for !== SP.sel) { el.innerHTML = `<div class="sp-sub">Loading…</div>`; return; }
+  const cols = ['Account', '2027 Territory', '2027 Book Owner', 'SF Account Owner', 'Revenue bucket', 'Org type',
+    'Tier', 'Sub type', 'Specialty', 'EHR system', 'State', 'Open deal (S1–S5)'];
+  let h = `<div class="table-wrap" style="max-height:560px;overflow:auto"><table class="sp-tbl"><thead><tr>${cols.map(c => `<th>${c}</th>`).join('')}</tr></thead><tbody>`;
+  T.rows.forEach(r => {
+    h += `<tr><td class="sp-name">${spCell(r.name)}</td><td>${spCell(spTerr(r.territory))}</td><td>${spCell(r.book_owner)}</td><td>${spCell(r.sf_owner)}</td>
+      <td>${spCell(r.revenue)}</td><td>${spCell(r.org_type)}</td><td>${spCell(r.tier)}</td><td>${spCell(r.sub_type)}</td>
+      <td>${spCell(r.specialty)}</td><td>${spCell(r.ehr)}</td><td>${spCell(r.state)}</td>
+      <td>${r.open_stage ? `<span class="sp-yes" title="${spEsc(r.open_stage)}">Yes · ${spEsc(r.open_stage.split(' ')[0])}</span>` : '<span class="sp-dim">No</span>'}</td></tr>`;
+  });
+  h += `</tbody></table></div>`;
+  if (T.rows.length < T.total)
+    h += `<button class="chip" style="margin-top:10px" onclick="spLoadRows(false)" ${T.loading ? 'disabled' : ''}>${T.loading ? 'Loading…' : `Show more (${spFmt(T.total - T.rows.length)} left)`}</button>`;
+  el.innerHTML = h;
+}
+
+/* ── Leads ── */
+function spLeadsHtml() {
+  if (SP.leadsErr) return `<div class="sp-warn">Leads could not load: ${spEsc(SP.leadsErr)}</div>`;
+  if (!SP.leads || SP.leadsFor !== SP.sel) return `<div class="sp-sub" style="margin-top:14px">Loading lead counts from Salesforce…</div>`;
+  const L = SP.leads, total = (L.tiles.find(t => t.key === 'total') || {}).n || 0;
+  let h = `<div class="sp-sub">Every lead on these accounts except Status "Reject Lead"${SP.sel === 'none' ? ', including leads with no Account Lookup' : ''}.
+    Has phone = Phone or Mobile filled and not Do Not Call · Has email = Email filled · Has LinkedIn = LinkedIn Profile URL filled · No touch = Last Touch Date.</div><div class="sp-kpis" style="margin-top:8px">`;
+  L.tiles.forEach(t => {
+    const pct = t.key !== 'total' && total ? `<div class="sp-kpi-p">${(t.n / total * 100).toFixed(1)}% of leads</div>` : '';
+    h += `<div class="sp-kpi"><div class="sp-kpi-l">${spEsc(t.label)}</div><div class="sp-kpi-n">${spFmt(t.n)}</div>${pct}</div>`;
+  });
+  h += `</div><div class="sp-grid">` + L.charts.map(c => spBarCard(c.label, c.field, c.filled, total, c.items)).join('') + `</div>`;
+  return h;
+}
+
+/* ── Meetings + pipeline ── */
+function spMeetingsHtml() {
+  const [from, to] = spRange();
+  const P = [['ytd', 'Year to date'], ['qtd', 'This quarter'], ['30d', 'Last 30 days'], ['custom', 'Custom']];
+  let h = `<div class="sp-chips" style="align-items:center">` +
+    P.map(([k, l]) => `<button class="chip ${SP.period === k ? 'active' : ''}" onclick="spSetPeriod('${k}')">${l}</button>`).join('') +
+    (SP.period === 'custom' ? `<input type="date" id="spFrom" class="custom-date-input" value="${SP.cFrom}" onchange="spCustom()">
+      <span class="sp-dim">→</span><input type="date" id="spTo" class="custom-date-input" value="${SP.cTo}" onchange="spCustom()">` : '') +
+    `<span class="sp-sub">${from && to ? `${from} → ${to} (IST)` : 'pick both dates'}</span></div>`;
+  h += `<div class="sp-sub" style="margin-top:6px">Meetings by Meeting Generated On, opportunities by Created Date. Territory comes from the lead's Account Lookup.
+    Cold = Cold Outreach · Conference = Conference List + Events · Inbound · Unknown = blank. Done = Meeting Done… or lead S1 Converted ·
+    SQL = Meeting Done-SQL · S1 = opportunities created; their source is the converted lead's Meeting Source (Unknown when the deal has no converted lead).</div>`;
+  if (SP.mtgErr) return h + `<div class="sp-warn">Meetings could not load: ${spEsc(SP.mtgErr)}</div>`;
+  if (!SP.mtg || SP.mtgKey !== `${SP.sel}|${from}|${to}`)
+    return h + (from && to ? `<div class="sp-sub" style="margin-top:14px">Loading meetings from Salesforce…</div>` : '');
+  h += `<div class="sp-kpis" style="margin-top:10px">`;
+  SP.mtg.tiles.forEach(t => {
+    const sp = t.split;
+    h += `<div class="sp-kpi sp-kpi-wide"><div class="sp-kpi-l">${spEsc(t.label)}</div><div class="sp-kpi-n">${spFmt(t.n)}</div>
+      ${t.key === 's1' ? `<div class="sp-kpi-p">${spMoney(t.amount)} total amount${t.no_amount ? ` · ${t.no_amount} with no amount` : ''}</div>` : ''}
+      <div class="sp-split">Cold <b>${sp.Cold}</b> · Conf <b>${sp.Conference}</b> · Inbound <b>${sp.Inbound}</b> · Unknown <b>${sp.Unknown}</b></div></div>`;
+  });
+  h += `</div><div style="margin-top:16px"><div class="sp-tbl-bar"><input id="spMtgSearch" class="sp-search" placeholder="Search meetings: person, company, SDR, seller, status…"
+      value="${spEsc(SP.mq)}" oninput="SP.mq=this.value;SP.mshow=100;spRenderMtgList()"><span class="sp-sub" id="spMtgCount"></span></div>
+    <div id="spMtgList"></div></div>`;
+  return h;
+}
+
+function spRenderMtgList() {
+  const el = q('spMtgList');
+  if (!el || !SP.mtg) return;
+  const t = SP.mq.trim().toLowerCase();
+  const rows = !t ? SP.mtg.rows : SP.mtg.rows.filter(r => [r.name, r.title, r.company, r.territory, r.source, r.source_raw,
+    r.booked_by, r.seller, r.status].some(v => (v || '').toLowerCase().includes(t)));
+  const cnt = q('spMtgCount'); if (cnt) cnt.textContent = `${spFmt(rows.length)} meetings${t ? ' match' : ''}`;
+  const cols = ['Person', 'Title', 'Company', 'Territory', 'Source', 'Booked by', 'Seller', 'Booked on', 'Meeting date', 'Status'];
+  let h = `<div class="table-wrap" style="max-height:560px;overflow:auto"><table class="sp-tbl"><thead><tr>${cols.map(c => `<th>${c}</th>`).join('')}</tr></thead><tbody>`;
+  rows.slice(0, SP.mshow).forEach(r => {
+    h += `<tr><td class="sp-name">${spCell(r.name)}</td><td>${spCell(r.title)}</td><td>${spCell(r.company)}</td><td>${spCell(spTerr(r.territory))}</td>
+      <td title="${spEsc(r.source_raw)}">${spCell(r.source)}</td><td>${spCell(r.booked_by)}</td><td>${spCell(r.seller)}</td>
+      <td>${spCell(r.booked_on)}</td><td>${spCell(r.meeting_on)}</td><td>${spCell(r.status || (r.lead_status === 'S1 Converted' ? 'S1 Converted' : ''))}</td></tr>`;
+  });
+  h += `</tbody></table></div>`;
+  if (rows.length > SP.mshow) h += `<button class="chip" style="margin-top:10px" onclick="SP.mshow+=200;spRenderMtgList()">Show more (${spFmt(rows.length - SP.mshow)} left)</button>`;
+  el.innerHTML = h;
+}
+
+/* ── Activity ── */
+function spActivityHtml() {
+  const [from, to] = spRange();
+  let h = `<div class="sp-sub">Same period as above${from && to ? ` (${from} → ${to}, IST)` : ''}, by task Created Date. Tasks on the territory's leads
+    plus on contacts whose account is in it. Calls = Nooks/Orum call tasks · Connects = DG's connect dispositions ·
+    Emails sent = sent emails from Instantly, Outreach and Smartlead (opens and clicks not counted) · LinkedIn = HeyReach steps.</div>`;
+  if (SP.actErr) return h + `<div class="sp-warn">Activity could not load: ${spEsc(SP.actErr)}</div>`;
+  if (!SP.act || SP.actKey !== `${SP.sel}|${from}|${to}`)
+    return h + (from && to ? `<div class="sp-sub" style="margin-top:14px">Counting activity in Salesforce… (about 10 seconds)</div>` : '');
+  h += `<div class="sp-kpis" style="margin-top:8px">`;
+  SP.act.tiles.forEach(t => {
+    const calls = (SP.act.tiles.find(x => x.key === 'calls') || {}).n || 0;
+    const rate = t.key === 'connects' && calls ? `<div class="sp-kpi-p">${(t.n / calls * 100).toFixed(1)}% of calls</div>` : '';
+    h += `<div class="sp-kpi"><div class="sp-kpi-l">${spEsc(t.label)}</div><div class="sp-kpi-n">${spFmt(t.n)}</div>${rate}
+      <div class="sp-split">leads <b>${spFmt(t.on_leads)}</b> · contacts <b>${spFmt(t.on_contacts)}</b></div></div>`;
+  });
+  return h + `</div>`;
+}
+
+/* ── page ── */
+function spRender() {
+  const root = q('spRoot');
+  if (!root) return;
+  const d = SP.data;
+  const act = document.activeElement;   // keep typing focus across a redraw
+  const focusId = act && act.id && act.id.startsWith('sp') ? act.id : null;
+  const caret = focusId ? act.selectionStart : null;
+  let h = `<div class="sp-head"><div class="section-title">Sales POD Dashboard</div>
+    <button class="chip" onclick="spLoad(true)" ${SP.loading ? 'disabled' : ''}>${SP.loading ? 'Loading…' : '↻ Refresh from Salesforce'}</button></div>
+    <div class="sp-sub">PODs come from the Salesforce Account field <b>2027 Territory</b> (Territory_2027__c). Leads and meetings follow their account.
+      Only people you allow can see this tab. Numbers are cached for 15 minutes.</div>`;
+  if (SP.err) h += `<div class="sp-warn">Could not load: ${spEsc(SP.err)}</div>`;
+  if (d) {
+    const rows = d.territories;
+    const sides = [['West', 'West · Ted'], ['East', 'East · Lisa'], ['National', 'National'], ['Out', 'Out of books'], ['None', 'No 2027 Territory']];
+    h += `<div class="sp-side"><div class="sp-chips"><button class="chip ${SP.sel === 'all' ? 'active' : ''}" onclick="spPick('all')">All 2027 territories<b>${spFmt(d.in_map)}</b></button></div></div>`;
+    sides.forEach(([side, label]) => {
+      const rs = rows.filter(r => r.side === side);
+      h += `<div class="sp-side"><div class="sp-side-label">${label}</div><div class="sp-chips">` +
+        rs.map(r => `<button class="chip ${SP.sel === r.code ? 'active' : ''}" title="${spEsc(r.name)}" onclick="spPick('${r.code}')">${spEsc(spTerr(r.code) === 'Not in map' ? 'Not in 2027 map' : r.code)}<b>${spFmt(r.accounts)}</b></button>`).join('') +
+        `</div></div>`;
+    });
+    const cur = SP.sel === 'all' ? { code: 'All', name: 'All 2027 territories' }
+              : SP.sel === 'none' ? { code: 'Not in 2027 map', name: 'accounts with no 2027 Territory, and leads with no Account Lookup' }
+              : rows.find(r => r.code === SP.sel);
+    h += `<div class="sp-card"><div class="sp-sel-title">${spEsc(cur.code)} · ${spEsc(cur.name)}</div>
+      <div class="sp-section">Accounts</div>${spAccountsHtml()}
+      <div class="sp-section" style="margin-top:28px">Leads + contact coverage</div>${spLeadsHtml()}
+      <div class="sp-section" style="margin-top:28px">Meetings + pipeline</div>${spMeetingsHtml()}
+      <div class="sp-section" style="margin-top:28px">Activity</div>${spActivityHtml()}</div>`;
+    const unk = Object.entries(d.unknown_values || {});
+    if (unk.length) h += `<div class="sp-warn">Salesforce has 2027 Territory values this tab does not know: ${unk.map(([k, v]) => spEsc(k) + ' (' + spFmt(v) + ')').join(', ')}</div>`;
+  } else if (SP.loading) {
+    h += `<div class="sp-sub" style="margin-top:14px">Loading territories from Salesforce…</div>`;
+  }
+  root.innerHTML = h;
+  spRenderTableBody();
+  spRenderMtgList();
+  if (focusId) { const e = q(focusId); if (e) { e.focus(); try { e.setSelectionRange(caret, caret); } catch (_) {} } }
+}
+
 /* Reveal the Sign out button only when a session actually exists, so the
    button never appears on deployments running with the gate disabled. */
 (async function () {
@@ -2515,6 +2884,7 @@ function renderCurrentTab() {
   if(S.activeTab==='reporting') renderReportingTab();
   if(S.activeTab==='weekly-review') wrInit();
   if(S.activeTab==='weekly-deepdive') wdInit();
+  if(S.activeTab==='sales-pod') spInit();
   if(S.activeTab==='manage')    renderManage();
 }
 function renderAll() { renderDashboard(); renderCampaigns(); renderSDR(); renderManage(); }
