@@ -32,11 +32,19 @@ Railway /data volume is present, off for local http:// dev).
 """
 import os
 import secrets
+import time
 from datetime import timedelta
 
 from flask import jsonify, request, session, render_template_string, redirect
 
 GOOGLE_CLIENT_ID = os.environ.get('GOOGLE_OAUTH_CLIENT_ID', '')
+
+# Weekly re-check (Vaibhav, 30 Nov 2026): a signed-in browser must sign in with
+# Google again once its last Google sign-in is older than this, so someone whose
+# Google account was switched off (left the company) loses access within a week.
+# The 30-day cookie alone never re-asks Google because it renews on every visit.
+# Deliberately a constant, not an env var, so it cannot be loosened from Railway.
+REAUTH_SECONDS = 7 * 24 * 3600
 ALLOWED_DOMAIN = os.environ.get('LOGIN_ALLOWED_DOMAIN', 'rapidclaims.ai')
 
 _LOGIN_HTML = """<!doctype html>
@@ -175,6 +183,7 @@ def init_app(app, admin_token='', events=None):
                                      'please tell the dashboard admin'}), 500
         session.permanent = True
         session['user'] = email
+        session['google_signed_in_at'] = int(time.time())   # weekly re-check clock
         print(f'[auth] signed in: {email}', flush=True)
         _event(events, 'record_signin', email, name, request)
         return jsonify({'ok': True, 'user': email})
@@ -195,8 +204,16 @@ def init_app(app, admin_token='', events=None):
     @app.before_request
     def _login_gate():
         if session.get('user'):
-            _event(events, 'touch', session.get('user'))   # "last seen", throttled
-            return None
+            signed_at = session.get('google_signed_in_at')
+            if not isinstance(signed_at, int) or time.time() - signed_at > REAUTH_SECONDS:
+                # Weekly re-check: older than 7 days, or a pass issued before
+                # this rule existed → drop it; the code below then serves the
+                # Google sign-in page (or 401 for /api/*, which makes the page
+                # reload into the sign-in page).
+                session.clear()
+            else:
+                _event(events, 'touch', session.get('user'))   # "last seen", throttled
+                return None
         # Headless admin callers (curl, scripts hitting /api/sync, campaign
         # CRUD, …) authenticate per-request with X-Admin-Token and have no
         # browser session. Let them through; @require_admin on each route
