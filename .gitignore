@@ -24,3 +24,5 @@ tests/__pycache__/
 login_history.json
 login_history.json.bad
 login_history.json.tmp
+ip_blocks.json
+ip_blocks.json.tmp
