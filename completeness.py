@@ -7,6 +7,7 @@ reconciliation could not notice, because both sides lacked them.
 WHAT: compares EVERY Salesforce lead that has a "Meeting Generated on" date with the `meetings` table and
   1. adds the ones that are missing (no campaign is guessed; the grace rule in attribution.py still applies),
   2. refreshes status and details that changed, whatever the meeting's age,
+     and records which conference or event a meeting came from (Met At, else Attending Event, with the basis stored beside it),
   3. adds / refreshes leads that are MQL or SQL (also outside campaigns),
   4. re-reads the table and reports Salesforce count vs saved count for the Slack health line.
 
@@ -22,6 +23,7 @@ STATE_KEYS = ('meeting_status', 'lead_status', 'is_done', 'is_noshow', 'is_sql',
 DETAIL_KEYS = ('scheduled_at', 'scheduled_on_ist', 'generated_by', 'seller', 'source', 'channel', 'meeting_type', 'zoom_url')   # refreshed, never blanked
 FILL_ONLY_KEYS = ('account_sf_id', 'rc_account_id')                                                                            # filled when blank, never changed
 LEAD_KEYS = ('current_status', 'is_converted', 'converted_on', 'converted_opp_id', 'converted_account_id', 'contact_id')
+CONF_KEYS = ('conference', 'conference_basis')
 BASE_KEYS = ('meeting_id', 'lead_id', 'generated_on', 'booked_via')                                                            # NOT NULL columns an upsert must carry
 
 
@@ -38,6 +40,32 @@ def _same(key, a, b):
     return (a or None) == (b or None)
 
 
+CONF_SOURCES = ('Conference List', 'Events'); CONF_OPEN_DAYS = 60
+
+def _tags(v, on):
+    """Conference tags that can belong to a meeting booked on `on`: a lead keeps collecting tags, so events that start long after the booking are not this meeting's."""
+    out = []
+    for t in (x.strip() for x in (v or '').split(';')):
+        m = re.match(r'(20\d\d) Q([1-4])', t)
+        if t and not (m and (date(int(m[1]), 3 * int(m[2]) - 2, 1) - date.fromisoformat(on)).days > CONF_OPEN_DAYS): out.append(t)
+    return out
+
+def conference(r, on):
+    """(name, basis) for a conference / event meeting. Met At first, then Attending Event; several possible events are listed, never picked from."""
+    if r.get('Meeting_Source__c') not in CONF_SOURCES: return None, None
+    for field, basis in (('Met_At__c', 'met_at'), ('Attending_Event__c', 'attending_event')):
+        t = _tags(r.get(field), on)
+        if t: return '; '.join(t), basis if len(t) == 1 else 'several_' + basis
+    return None, None
+
+def _conf_change(old, new, today):
+    """Fill when blank. Improve (Met At replacing Attending Event, one replacing several) only while the meeting is recent; later tags belong to later events."""
+    if not new['conference'] or (old.get('conference'), old.get('conference_basis')) == (new['conference'], new['conference_basis']): return {}
+    rank = {'met_at': 0, 'attending_event': 1, 'several_met_at': 2, 'several_attending_event': 3}
+    better = rank[new['conference_basis']] < rank.get(old.get('conference_basis'), 9)
+    return {k: new[k] for k in CONF_KEYS} if not old.get('conference') or (better and _days(old['generated_on'], today) <= CONF_OPEN_DAYS) else {}
+
+
 def _row(r, on, H, opps):
     """One `meetings` row from a Salesforce Lead: same columns and rules as history._sync_meetings."""
     ns = H._deps['norm_sdr']; title = r.get('Title')
@@ -48,6 +76,7 @@ def _row(r, on, H, opps):
             'source': r.get('Meeting_Source__c'), 'channel': r.get('Meeting_Channel__c'), 'meeting_type': r.get('Meeting_Type__c'), 'zoom_url': r.get('Zoom_Meeting_Link_URL__c'),
             'name_at_meeting': r.get('Name'), 'title_at_meeting': title, 'company_at_meeting': r.get('Company'),
             'account_sf_id': r.get('Account_Lookup__c') or None, 'rc_account_id': (r.get('RC_Account_ID__c') or '').strip() or None,
+            **dict(zip(CONF_KEYS, conference(r, on))),
             'seniority_norm': sen, 'function_norm': fn, 'lead_type_sfdc': r.get('Lead_Type__c'), **H._state_from_lead(r, on, opps)}
 
 
@@ -72,6 +101,7 @@ def plan_meetings(sf, db, opps, H):
             ch = {k: new[k] for k in STATE_KEYS if not _same(k, old.get(k), new[k])}
             ch.update({k: new[k] for k in DETAIL_KEYS if new[k] and not _same(k, old.get(k), new[k])})
             ch.update({k: new[k] for k in FILL_ONLY_KEYS if new[k] and not old.get(k)})
+            ch.update(_conf_change(old, new, date.today().isoformat()))
             if ch: update.append({'old': old, 'changed': ch})
             continue
         slot = (_name(r.get('Name')), _epoch(r.get('Meeting_Scheduled_on__c')))
@@ -94,8 +124,8 @@ def run(run_id, stats, H, dry_run=False):
     status.clear(); t0 = time.time()
     if os.environ.get('HISTORY_COMPLETENESS', '').lower() == 'off':
         status['skipped'] = 'switched off by HISTORY_COMPLETENESS'; return
-    cols = ','.join(BASE_KEYS + STATE_KEYS + DETAIL_KEYS + FILL_ONLY_KEYS + ('name_at_meeting', 'superseded_by'))
-    sf = _query(H, f'SELECT {H.LEAD_FIELDS} FROM Lead WHERE Meeting_Generated_on__c != null')
+    cols = ','.join(BASE_KEYS + STATE_KEYS + DETAIL_KEYS + FILL_ONLY_KEYS + CONF_KEYS + ('name_at_meeting', 'superseded_by'))
+    sf = _query(H, f'SELECT {H.LEAD_FIELDS}, Met_At__c, Attending_Event__c FROM Lead WHERE Meeting_Generated_on__c != null')
     db = H._get_all('meetings', {'select': cols}, order='meeting_id.asc')
     if db and len(sf) < 0.5 * len({x['lead_id'] for x in db}):
         raise RuntimeError(f'Salesforce returned only {len(sf)} meetings for {len(db)} stored rows; nothing written')
@@ -128,7 +158,7 @@ def run(run_id, stats, H, dry_run=False):
     if dry_run: return {'add': add, 'update': update, 'links': links, 'copies': copies, 'lead_new': lead_new, 'lead_upd': lead_upd}
     H._insert('leads', lead_new + lead_upd, on_conflict='lead_id', prefer='resolution=merge-duplicates')
     H._insert('meetings', [dict(m, first_seen_at=now, sync_run_id=run_id) for m in add], on_conflict='meeting_id')
-    keys = STATE_KEYS + DETAIL_KEYS + FILL_ONLY_KEYS
+    keys = STATE_KEYS + DETAIL_KEYS + FILL_ONLY_KEYS + CONF_KEYS
     H._insert('meetings', [dict({k: u['old'].get(k) for k in BASE_KEYS + keys}, **u['changed'], state_updated_at=now) for u in update], on_conflict='meeting_id', prefer='resolution=merge-duplicates')
     for old_id, new_id in links: H._patch('meetings', {'meeting_id': f'eq.{old_id}', 'superseded_by': 'is.null'}, {'superseded_by': new_id})
     # status history: transitions only. A meeting that arrives already done gets no row, otherwise done_on would become today's date.
