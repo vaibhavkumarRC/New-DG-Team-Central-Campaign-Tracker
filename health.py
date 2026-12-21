@@ -134,6 +134,19 @@ def build(*, cache=None, weekly=None, coldcalls=None, history=None, backup_statu
     except Exception as e:
         issue(f'⚠️ health check (history) crashed: {e}')
 
+    # 4g. Every Salesforce meeting saved in dg-campaign-history (completeness step)
+    try:
+        cmod = getattr(history, 'CP', None) if history is not None else None
+        if cmod is not None and getattr(history, '_summary', {}).get('enabled'):
+            c = getattr(cmod, 'status', None) or {}
+            if not c: issue('⚠️ All meetings saved: not run yet (no history flush since start)')
+            elif c.get('error'): issue(f"❌ All meetings saved: check failed: {c['error'][:260]}")
+            elif c.get('skipped'): issue(f"⚠️ All meetings saved: not checked this sync ({c['skipped']})")
+            elif c.get('missing'): issue(f"❌ All meetings saved: {c['missing']} Salesforce meeting(s) NOT in Supabase: {', '.join(c.get('missing_names') or [])}")
+            else: okbits.append(f"All meetings saved {c.get('saved', 0):,}/{c.get('sf', 0) - len(c.get('copies') or []):,}")
+    except Exception as e:
+        issue(f'⚠️ health check (all meetings saved) crashed: {e}')
+
     # 4f. Attribution tracking (0019) — grace rule, done_on, digest; runs last in the flush
     try:
         amod = getattr(history, 'A', None) if history is not None else None
