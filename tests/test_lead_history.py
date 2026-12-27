@@ -79,5 +79,36 @@ class LeadHistory(unittest.TestCase):
     def test_zero_rows_stamps_state(self):
         H = FakeH([]); self.run_(H); self.assertEqual(H.watermarks(), ['2026-09-19T07:16:09Z']); self.assertIsNotNone(LH.status['last_ok_at'])
 
+class Timeline(FakeH):
+    """LeadHistory that honours the CreatedDate filter, like Salesforce."""
+    def soql(self, q, paginate=True, all_rows=False):
+        if 'FROM LeadHistory' not in q: return super().soql(q, paginate, all_rows)
+        self.calls.append(('soql', q, all_rows)); op, ts = q.split('WHERE CreatedDate ')[1].split(' AND ')[0].split(' ')
+        t = LH._parse(ts); keep = [r for r in self.rows if (LH._parse(r['CreatedDate']) >= t if op == '>=' else LH._parse(r['CreatedDate']) > t)]
+        return {'records': keep[:int(q.rsplit('LIMIT ', 1)[1])]}
+
+class StuckWindow(unittest.TestCase):
+    def mass(self, cap=10):
+        # 10 changes in the 2 h before the watermark (a mass update), then 3 at the watermark second, 4 + 4 after
+        rows = [hist(f'w{i}', '2026-09-19T06:30:00.000+0000', field='POD__c') for i in range(10)]
+        rows += [hist(f'a{i}', '2026-09-19T07:16:09.000+0000', field='POD__c') for i in range(3)]
+        rows += [hist(f'b{i}', '2026-09-19T08:00:00.000+0000') for i in range(4)] + [hist(f'c{i}', '2026-09-19T09:00:00.000+0000') for i in range(4)]
+        H = Timeline(rows); H._cfg['leadhist_max_rows'] = str(cap); return H
+
+    def test_a_full_rereading_window_no_longer_blocks_the_watermark(self):
+        H = self.mass(); LH.ingest(5, {}, H)
+        self.assertTrue(LH.status['unstuck']); self.assertTrue(LH.status['backlog']); self.assertEqual(H.watermarks()[-1], '2026-09-19T08:00:00Z')        # moved forward
+        got = {r['history_id'] for t, rs in H.inserts for r in rs}; self.assertTrue({'a0', 'a1', 'a2', 'b0', 'b3'} <= got); self.assertFalse(got & {'c0'})   # cut second left for next sync
+        H.db['lead_history_ingest_state'] = [{'watermark_created': H.watermarks()[-1]}]; H.calls.clear(); LH.ingest(6, {}, H)
+        got |= {r['history_id'] for t, rs in H.inserts for r in rs}; self.assertTrue({'c0', 'c1', 'c2', 'c3'} <= got)              # nothing lost
+
+    def test_normal_sync_keeps_the_overlap(self):
+        H = self.mass(cap=100); LH.ingest(5, {}, H); self.assertFalse(LH.status['unstuck'])
+        self.assertEqual(len([c for c in H.calls if c[0] == 'soql' and 'LeadHistory' in c[1]]), 1); self.assertEqual(H.watermarks()[-1], '2026-09-19T09:00:00Z')
+
+    def test_too_many_in_two_seconds_is_a_visible_error(self):
+        rows = [hist(f'w{i}', '2026-09-19T07:16:09.000+0000') for i in range(12)]; H = Timeline(rows); H._cfg['leadhist_max_rows'] = '10'
+        LH.ingest(5, {}, H); self.assertIn('raise leadhist_max_rows', LH.status['error'] or '')
+
 if __name__ == '__main__':
     unittest.main()

@@ -26,7 +26,7 @@ SLICE = 4000
 IN_CHUNK = 150
 IST = timezone(timedelta(hours=5, minutes=30))
 
-status = {'last_ok_at': None, 'watermark': None, 'error': None, 'backlog': False, 'new': 0, 'seen': 0, 'skipped': None, 'merges': 0, 'ties_reevaluated': 0}
+status = {'last_ok_at': None, 'watermark': None, 'error': None, 'backlog': False, 'unstuck': False, 'new': 0, 'seen': 0, 'skipped': None, 'merges': 0, 'ties_reevaluated': 0}
 
 def _now(): return datetime.now(timezone.utc)
 def _iso(dt=None): return (dt or _now()).isoformat()
@@ -57,10 +57,24 @@ def _ingest(run_id, stats, H, deadline, cap):
         raise RuntimeError('no watermark in lead_history_ingest_state (backfill first) — ingest skipped')
     wm = _parse(row[0]['watermark_created']); since = _sf_ts(wm - OVERLAP)
     fields = ','.join(f"'{f}'" for f in FIELDS)
-    res = H._deps['soql'](f"SELECT Id, LeadId, Field, OldValue, NewValue, CreatedDate, CreatedById FROM LeadHistory WHERE CreatedDate > {since} AND Field IN ({fields}) ORDER BY CreatedDate ASC LIMIT {cap}", paginate=True)
-    if res is None: raise RuntimeError('Salesforce LeadHistory query failed (soql returned None)')
-    recs = res.get('records') or []
-    status['seen'] = stats['leadhist_seen'] = len(recs); status['backlog'] = len(recs) >= cap
+    def fetch(cond):
+        res = H._deps['soql'](f"SELECT Id, LeadId, Field, OldValue, NewValue, CreatedDate, CreatedById FROM LeadHistory WHERE CreatedDate {cond} AND Field IN ({fields}) ORDER BY CreatedDate ASC LIMIT {cap}", paginate=True)
+        if res is None: raise RuntimeError('Salesforce LeadHistory query failed (soql returned None)')
+        return res.get('records') or []
+    recs = fetch(f'> {since}'); status['unstuck'] = False
+    full = len(recs) >= cap
+    if len(recs) >= cap and max(_parse(r['CreatedDate']) for r in recs) <= wm:
+        # A mass update put `cap` or more changes inside the 2 h re-read window, so nothing after the watermark fits in one
+        # fetch and the watermark could never move (23 Dec 2026: stuck 3.5 days). Read from the watermark itself instead;
+        # >= re-reads its own second, which a capped fetch may have cut (inserts are idempotent on history_id).
+        recs = fetch(f'>= {_sf_ts(wm)}'); status['unstuck'] = True
+        full = len(recs) >= cap
+        if len(recs) >= cap:
+            secs = sorted({_parse(r['CreatedDate']) for r in recs})
+            if len(secs) < 3:
+                raise RuntimeError(f'{cap}+ lead changes within two seconds at {_sf_ts(secs[0])}; raise leadhist_max_rows to get past them')
+            recs = [r for r in recs if _parse(r['CreatedDate']) < secs[-1]]   # the last second may be cut by LIMIT: next sync reads it whole
+    status['seen'] = stats['leadhist_seen'] = len(recs); status['backlog'] = full
     users = _users(H, {r.get('CreatedById') for r in recs if r.get('CreatedById')})
     new_wm = wm; processed = 0; new_ids = []; stamp_leads = set()
     for sl in _chunks(recs, SLICE):
