@@ -803,7 +803,7 @@ td.wr-drill:hover { background:var(--gold-glow); color:var(--gold); font-weight:
     <button class="tab-btn" data-tab="campaigns">📋 Campaigns</button>
     <button class="tab-btn" data-tab="sdr">👥 SDR Performance</button>
     <button class="tab-btn" data-tab="coldcalls">📞 Nooks Cold Calls</button>
-    <button class="tab-btn" data-tab="reporting">📈 SDR Reporting 2026 (MQL/SQL/S1)</button>
+    <button class="tab-btn" data-tab="reporting">📈 SDR Reporting (MQL/SQL/S1)</button>
     <button class="tab-btn" data-tab="weekly-review">🗓️ Weekly Review</button>
     <button class="tab-btn" data-tab="weekly-deepdive">🔎 Weekly Deep Dive</button>
     <button class="tab-btn" data-tab="sales-pod" id="salesPodTabBtn" style="display:none">🧭 Sales POD Dashboard</button>
@@ -1066,13 +1066,22 @@ td.wr-drill:hover { background:var(--gold-glow); color:var(--gold); font-weight:
         <div id="sdrpModalBody" style="overflow-y:auto;padding:12px 18px"></div>
       </div>
     </div>
-    <!-- Q4 2026 — live cards (targets added once set) -->
+    <!-- Q1 2027 — live cards vs 2027 POD targets (shown from 1 Jan 2027 IST) -->
+    <div id="sdrQ127Section" style="margin-top:6px;display:none">
+      <div style="display:flex;align-items:baseline;gap:10px;margin:6px 0 4px">
+        <div style="font-size:15px;font-weight:800;color:var(--text)">📊 Q1 2027 — SDR-wise Performance Card</div>
+        <span style="font-size:11px;color:var(--green)">● Live</span>
+      </div>
+      <div style="font-size:11px;color:var(--text-dim);margin-bottom:14px">Live Q1 numbers. Meetings generated from 1 Jan 2027; S1 &amp; NPV count deals created on or after 1 Jan 2027; calls, emails and leads come from campaigns starting in Q1. Targets are the Q1 rep targets from the 2027 POD plan (NPV target = S1 target × $250K). Click a card for the detail breakdown.</div>
+      <div class="sdr-grid" id="sdrGridQ127"></div>
+    </div>
+    <!-- Q4 2026 — live cards until frozen on 7 Jan 2027 -->
     <div id="sdrQ4Section" style="margin-top:6px">
       <div style="display:flex;align-items:baseline;gap:10px;margin:6px 0 4px">
         <div style="font-size:15px;font-weight:800;color:var(--text)">📊 Q4 2026 — SDR-wise Performance Card</div>
-        <span style="font-size:11px;color:var(--green)">● Live</span>
+        <span id="sdrQ4Badge" style="font-size:11px;color:var(--green)">● Live</span>
       </div>
-      <div style="font-size:11px;color:var(--text-dim);margin-bottom:14px">Live Q4 numbers. Meetings generated from 1 Oct 2026; S1 &amp; NPV count deals created on or after 1 Oct 2026; calls, emails and leads come from campaigns starting in Q4. Targets will be added once set. Click a card for the detail breakdown.</div>
+      <div id="sdrQ4Note" style="font-size:11px;color:var(--text-dim);margin-bottom:14px">Live Q4 numbers. Meetings generated from 1 Oct 2026; S1 &amp; NPV count deals created on or after 1 Oct 2026; calls, emails and leads come from campaigns starting in Q4. Targets will be added once set. Click a card for the detail breakdown.</div>
       <div class="sdr-grid" id="sdrGridQ4"></div>
     </div>
     <!-- Q3 2026 — frozen cards vs Q3 targets, collapsed like Q2 -->
@@ -1277,6 +1286,7 @@ td.wr-drill:hover { background:var(--gold-glow); color:var(--gold); font-weight:
           <button id="mtg-q1"     class="chip"        onclick="setMtgPeriod('q1')">🔒 Q1 2026</button>
           <button id="mtg-q2"     class="chip"        onclick="setMtgPeriod('q2')">🔒 Q2 2026</button>
           <button id="mtg-q3"     class="chip"        onclick="setMtgPeriod('q3')">🔒 Q3 2026</button>
+          <button id="mtg-q4"     class="chip"        onclick="setMtgPeriod('q4')">Q4 2026</button>
           <button id="mtg-custom" class="chip"        onclick="setMtgPeriod('custom')">📅 Custom</button>
         </div>
         <div id="mtgCustomPicker" style="display:none;align-items:center;gap:6px">
@@ -1361,9 +1371,10 @@ td.wr-drill:hover { background:var(--gold-glow); color:var(--gold); font-weight:
             <button id="mql-7d"     class="chip"       onclick="setRptPeriod('mql','7d')">7D</button>
             <button id="mql-30d"    class="chip"       onclick="setRptPeriod('mql','30d')">30D</button>
             <button id="mql-qtd"    class="chip active" onclick="setRptPeriod('mql','qtd')">QTD</button>
-            <button id="mql-q1"     class="chip"       onclick="setRptPeriod('mql','q1')">🔒 Q1</button>
-            <button id="mql-q2"     class="chip"       onclick="setRptPeriod('mql','q2')">🔒 Q2</button>
-            <button id="mql-q3"     class="chip"       onclick="setRptPeriod('mql','q3')">🔒 Q3</button>
+            <button id="mql-q1"     class="chip"       onclick="setRptPeriod('mql','q1')">🔒 Q1 2026</button>
+            <button id="mql-q2"     class="chip"       onclick="setRptPeriod('mql','q2')">🔒 Q2 2026</button>
+            <button id="mql-q3"     class="chip"       onclick="setRptPeriod('mql','q3')">🔒 Q3 2026</button>
+            <button id="mql-q4"     class="chip"       onclick="setRptPeriod('mql','q4')">Q4 2026</button>
             <button id="mql-custom" class="chip"       onclick="setRptPeriod('mql','custom')">📅 Custom</button>
           </div>
           <div id="mqlCustomPicker" style="display:none;align-items:center;gap:6px">
@@ -1445,9 +1456,10 @@ td.wr-drill:hover { background:var(--gold-glow); color:var(--gold); font-weight:
             <button id="sql-7d"     class="chip"        onclick="setRptPeriod('sql','7d')">Last 7 Days</button>
             <button id="sql-30d"    class="chip"        onclick="setRptPeriod('sql','30d')">Last 30 Days</button>
             <button id="sql-qtd"    class="chip active" onclick="setRptPeriod('sql','qtd')">QTD</button>
-            <button id="sql-q1"     class="chip"        onclick="setRptPeriod('sql','q1')">🔒 Q1</button>
-            <button id="sql-q2"     class="chip"        onclick="setRptPeriod('sql','q2')">🔒 Q2</button>
-            <button id="sql-q3"     class="chip"        onclick="setRptPeriod('sql','q3')">🔒 Q3</button>
+            <button id="sql-q1"     class="chip"        onclick="setRptPeriod('sql','q1')">🔒 Q1 2026</button>
+            <button id="sql-q2"     class="chip"        onclick="setRptPeriod('sql','q2')">🔒 Q2 2026</button>
+            <button id="sql-q3"     class="chip"        onclick="setRptPeriod('sql','q3')">🔒 Q3 2026</button>
+            <button id="sql-q4"     class="chip"        onclick="setRptPeriod('sql','q4')">Q4 2026</button>
             <button id="sql-custom" class="chip"        onclick="setRptPeriod('sql','custom')">📅 Custom</button>
           </div>
           <div id="sqlCustomPicker" style="display:none;align-items:center;gap:6px">
@@ -1586,9 +1598,10 @@ td.wr-drill:hover { background:var(--gold-glow); color:var(--gold); font-weight:
             <button id="s1r-7d"  class="chip"        onclick="setRptPeriod('s1r','7d')">7D</button>
             <button id="s1r-30d" class="chip"         onclick="setRptPeriod('s1r','30d')">30D</button>
             <button id="s1r-qtd" class="chip active" onclick="setRptPeriod('s1r','qtd')">QTD</button>
-            <button id="s1r-q1"  class="chip"        onclick="setRptPeriod('s1r','q1')">🔒 Q1</button>
-            <button id="s1r-q2"  class="chip"        onclick="setRptPeriod('s1r','q2')">🔒 Q2</button>
-            <button id="s1r-q3"  class="chip"        onclick="setRptPeriod('s1r','q3')">🔒 Q3</button>
+            <button id="s1r-q1"  class="chip"        onclick="setRptPeriod('s1r','q1')">🔒 Q1 2026</button>
+            <button id="s1r-q2"  class="chip"        onclick="setRptPeriod('s1r','q2')">🔒 Q2 2026</button>
+            <button id="s1r-q3"  class="chip"        onclick="setRptPeriod('s1r','q3')">🔒 Q3 2026</button>
+            <button id="s1r-q4"  class="chip"        onclick="setRptPeriod('s1r','q4')">Q4 2026</button>
           </div>
           <span id="s1rDateRange" style="font-size:10.5px;color:var(--text-dim);white-space:nowrap"></span>
         </div>
@@ -2176,7 +2189,7 @@ const SDR_TARGETS = {
 
 // Q3 2026 targets — adds a Meeting Generated target. Roster defines who gets a Q3
 // card (Shahana left; SriRam is new in Matt's POD). S1/NPV count deals created
-// after 30 Jun 2026 (backend NPV_START_DATE = 2026-07-01).
+// after 30 Jun 2026 (backend S1 window in 2026 = from 2026-07-01, see npv_start()).
 const SDR_TARGETS_Q3 = {
   'Akil Krishna':         { meeting_generated: 25, meeting_done: 18, s1: 6, npv: 1300000 },
   'Ananya Rao':           { meeting_generated: 25, meeting_done: 18, s1: 6, npv: 1300000 },
@@ -2207,18 +2220,85 @@ const SDR_ROSTER_Q4 = [
 const SDR_TARGETS_Q4 = {};   // name -> { meeting_generated, meeting_done, s1, npv }
 // Campaign owners are sometimes saved by first name only.
 const Q4_OWNER_ALIAS = { 'Deep': 'Deep Jajodia', 'Ankit': 'Ankit Singh', 'Ruchira': 'Ruchira Mishra', 'Anusha': 'Anusha Jangra' };
-// Q4 opportunity stats per SDR ({ s1, npv }) — fetched once for the Q4 window.
-let Q4_OPP = null;
-function loadQ4Opp() {
-  if (Q4_OPP) return;   // loaded or in-flight
-  Q4_OPP = 'loading';
-  fetch(`/api/sdr-s1?from=${Q4_START}&to=${Q4_END}`)
+// Q1 2027 — rep targets from the 2027 POD plan, Q1 column (Ibtesaam, 23 Dec 2026;
+// Vaibhav chose it 28 Dec 2026). Plan "meetings scheduled" = meeting_generated.
+// The plan has no NPV per rep: NPV target = S1 target × $250K (the plan's $ per S1).
+// Seats follow the SFDC 2027 PODs: the plan's open seats are Felix (Ananya POD)
+// and Michelle (Akhilesh POD). Apoorv and Shreya are added once they join.
+const Q127_START = '2027-01-01', Q127_END = '2027-03-31';
+const _q127 = (g, d, s1) => ({ meeting_generated: g, meeting_done: d, s1, npv: s1 * 250000 });
+const SDR_TARGETS_Q1_2027 = {
+  // Ruchira POD (W1+W2)
+  'Ruchira Mishra':       _q127(21, 11, 4),
+  'Saka Thapa':           _q127(20, 10, 4),
+  'Ankit Singh':          _q127(15,  8, 3),
+  // Anurup POD (W3+W4)
+  'Anurup Bhattacharjee': _q127(26, 13, 5),
+  'Sukhneet Sukhneet':    _q127(20, 11, 4),
+  'Chandan Gowda':        _q127(10,  5, 2),
+  // Soham POD (W5+W6)
+  'Soham Saha':           _q127(26, 13, 5),
+  'Armaan':               _q127(10,  6, 2),
+  'Sahil Sharma':         _q127(10,  5, 2),
+  'Diksha Mazumder':      _q127(10,  5, 2),
+  // Ananya POD (E1+E2)
+  'Ananya Rao':           _q127(36, 19, 7),
+  'Anusha Jangra':        _q127(15,  8, 3),
+  'Felix Sam':            _q127(10,  5, 2),
+  // Akhilesh POD (E3+E4)
+  'Akhilesh Stan':        _q127(26, 13, 5),
+  'Hussain Abubaker':     _q127(15,  8, 3),
+  'Michelle B':           _q127(10,  5, 2),
+  // Akil POD (E5+E6)
+  'Akil Krishna':         _q127(15,  8, 3),
+  'SriRam':               _q127(15,  8, 3),
+  'Rithick S':            _q127(26, 13, 5),
+  // Apoorv (SMB) POD
+  'Mohammad Fadi':        _q127(26, 13, 5),
+  'Neha D':               _q127(15,  8, 3),
+};
+// Campaign owners are often saved by first name only.
+const CARD_OWNER_ALIAS = {
+  ...Q4_OWNER_ALIAS, 'Saka': 'Saka Thapa', 'Chandan': 'Chandan Gowda', 'Sahil': 'Sahil Sharma',
+  'Diksha': 'Diksha Mazumder', 'Neha': 'Neha D', 'Fadi': 'Mohammad Fadi', 'Hussain': 'Hussain Abubaker',
+  'Felix': 'Felix Sam', 'Michelle': 'Michelle B', 'Akhilesh': 'Akhilesh Stan', 'Akil': 'Akil Krishna',
+  'Soham': 'Soham Saha', 'Ananya': 'Ananya Rao', 'Anurup': 'Anurup Bhattacharjee', 'Sukhneet': 'Sukhneet Sukhneet',
+  'Rithick': 'Rithick S', 'Sriram': 'SriRam', 'Isaac': 'Isaac Bartels', 'Samridhi': 'Samridhi Dutta',
+};
+// Today's date in IST (YYYY-MM-DD) — the dashboard's quarter switches follow IST.
+function istToday() { return new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10); }
+// Live (not yet frozen) card quarters, newest first. A quarter's cards appear from
+// showFrom. Anyone outside the roster who books a meeting or owns a campaign in the
+// quarter (from `extras`) still gets a card, without a target, so nothing is hidden.
+const LIVE_CARD_QUARTERS = [
+  { key: '2027-Q1', label: 'Q1 2027', section: 'sdrQ127Section', grid: 'sdrGridQ127', start: Q127_START, end: Q127_END,
+    showFrom: Q127_START, roster: Object.keys(SDR_TARGETS_Q1_2027), targets: SDR_TARGETS_Q1_2027, extras: SDR_ROSTER_Q4, alias: CARD_OWNER_ALIAS },
+  { key: '2026-Q4', label: 'Q4 2026', section: 'sdrQ4Section', grid: 'sdrGridQ4', start: Q4_START, end: Q4_END,
+    showFrom: Q4_START, roster: SDR_ROSTER_Q4, targets: SDR_TARGETS_Q4, extras: [], alias: Q4_OWNER_ALIAS },
+];
+// Opportunity stats per SDR ({ s1, npv }) per card quarter — fetched once per quarter.
+const QUARTER_OPP = {};
+function loadQuarterOpp(cfg) {
+  if (QUARTER_OPP[cfg.key]) return;   // loaded or in-flight
+  QUARTER_OPP[cfg.key] = 'loading';
+  fetch(`/api/sdr-s1?from=${cfg.start}&to=${cfg.end}`)
     .then(r => r.json())
-    .then(d => { Q4_OPP = { s1: d.s1 || {}, npv: d.npv || {} }; if (S.activeTab === 'sdr') renderSDR(); })
-    .catch(() => { Q4_OPP = null; });
+    .then(d => { QUARTER_OPP[cfg.key] = { s1: d.s1 || {}, npv: d.npv || {} }; if (S.activeTab === 'sdr') renderSDR(); })
+    .catch(() => { delete QUARTER_OPP[cfg.key]; });
 }
 
 const POD_TEAM_GROUPS = [
+  // 2027 PODs = the SFDC 2027 POD values (Account/Lead POD__c, live 24 Dec 2026)
+  // plus the Apoorv (SMB) POD from the 2027 POD plan.
+  { label: '2027 PODs', pods: [
+    'Ruchira - Saka; Ankit',
+    'Anurup - Sukhneet; Chandan',
+    'Soham - Armaan; Sahil; Diksha',
+    'Ananya - Anusha; Felix',
+    'Akhilesh - Abu; Michelle',
+    'Akil - SriRam; Rithick',
+    'Apoorv (SMB) - Shreya; Neha; Fadi',
+  ]},
   { label: 'Q3 & Q4 2026 PODs', pods: [
     'Matt - Akil; Isaac',
     'Lisa - Anurup; Sukhneet',
@@ -4628,43 +4708,62 @@ function renderSDR() {
     };
     q3.innerHTML = roster.map((s, i) => cardHTML(s, i, 'Q3 2026', '2026-07-01', '2026-09-30')).join('');
 
-    // Q4 2026 — live cards. Meetings by Meeting_Generated_on inside Q4; calls /
-    // emails / leads from campaigns starting in Q4; S1/NPV from opportunities
-    // created on or after 1 Oct (own window — independent of NPV_START_DATE).
-    const q4 = document.getElementById('sdrGridQ4');
-    if (q4) {
-      loadQ4Opp();
-      const opp = (Q4_OPP && Q4_OPP !== 'loading') ? Q4_OPP : { s1: {}, npv: {} };
-      const q4Live = {};
+    // Live quarter cards (LIVE_CARD_QUARTERS). Meetings by Meeting_Generated_on
+    // inside the quarter; calls / emails / leads from campaigns starting in the
+    // quarter; S1/NPV from opportunities created inside it (own window, independent
+    // of the backend S1 window).
+    const today = istToday();
+    LIVE_CARD_QUARTERS.forEach(cfg => {
+      const grid = document.getElementById(cfg.grid);
+      const sec  = document.getElementById(cfg.section);
+      if (!grid) return;
+      const show = today >= cfg.showFrom;
+      if (sec) sec.style.display = show ? '' : 'none';
+      if (!show) return;
+      loadQuarterOpp(cfg);
+      const st  = QUARTER_OPP[cfg.key];
+      const opp = (st && st !== 'loading') ? st : { s1: {}, npv: {} };
+      const live = {};
       (MTG.data || []).forEach(r => {
         const g = r.generated_on || '';
-        if (g < Q4_START || g > Q4_END) return;
+        if (g < cfg.start || g > cfg.end) return;
         const n = r.generated_by || '—';
-        const m = q4Live[n] || (q4Live[n] = { mGen: 0, mDone: 0, mNoShow: 0, mSql: 0 });
+        const m = live[n] || (live[n] = { mGen: 0, mDone: 0, mNoShow: 0, mSql: 0 });
         m.mGen++;
         if (SDRP_IS_DONE(r))                m.mDone++;
         if (r.status === 'Meeting No Show') m.mNoShow++;
         if (r.lead_status === 'SQL')        m.mSql++;
       });
-      const q4Camp = {};
+      const camp = {};
       (src.campaigns || []).forEach(c => {
         const sd = c.start_date || '';
-        if (sd < Q4_START || sd > Q4_END) return;
+        if (sd < cfg.start || sd > cfg.end) return;
         let owner = (c.sdr_owner || '').trim();
-        owner = Q4_OWNER_ALIAS[owner] || owner;
+        owner = cfg.alias[owner] || owner;
         if (!owner) return;
-        const m = q4Camp[owner] || (q4Camp[owner] = { calls: 0, emails: 0, leads: 0 });
+        const m = camp[owner] || (camp[owner] = { calls: 0, emails: 0, leads: 0 });
         m.calls  += c.total_calls  || 0;
         m.emails += c.total_emails || 0;
         m.leads  += c.total_leads  || 0;
       });
-      const roster4 = SDR_ROSTER_Q4.map(name => {
-        const lv = q4Live[name] || { mGen: 0, mDone: 0, mNoShow: 0, mSql: 0 };
-        const cs = q4Camp[name] || { calls: 0, emails: 0, leads: 0 };
+      const names = [...cfg.roster];
+      cfg.extras.forEach(n => {
+        if (!names.includes(n) && (live[n] || camp[n] || opp.s1[n])) names.push(n);
+      });
+      const cards = names.map(name => {
+        const lv = live[name] || { mGen: 0, mDone: 0, mNoShow: 0, mSql: 0 };
+        const cs = camp[name] || { calls: 0, emails: 0, leads: 0 };
         return { name, ...lv, calls: cs.calls, emails: cs.emails, leads: cs.leads,
-                 s1: opp.s1[name] || 0, npv: opp.npv[name] || 0, tgt: SDR_TARGETS_Q4[name] || null };
+                 s1: opp.s1[name] || 0, npv: opp.npv[name] || 0, tgt: cfg.targets[name] || null };
       }).sort((a, b) => (b.mGen - a.mGen) || (b.calls - a.calls) || a.name.localeCompare(b.name));
-      q4.innerHTML = roster4.map((s, i) => cardHTML(s, i, 'Q4 2026', Q4_START, Q4_END)).join('');
+      grid.innerHTML = cards.map((s, i) => cardHTML(s, i, cfg.label, cfg.start, cfg.end)).join('');
+    });
+    // Q4 2026 after the quarter ends: still live (statuses can still be updated)
+    // until it is frozen on 7 Jan 2027.
+    if (today > Q4_END) {
+      const b = document.getElementById('sdrQ4Badge'), n = document.getElementById('sdrQ4Note');
+      if (b) { b.textContent = '⏳ Quarter closed · freezes 7 Jan 2027'; b.style.color = 'var(--amber)'; }
+      if (n) n.textContent = 'Q4 ended on 31 Dec 2026. These numbers stay live until 7 Jan 2027 so SDRs can update the last meeting statuses, then they are frozen. Meetings generated 1 Oct – 31 Dec 2026; S1 & NPV count deals created 1 Oct – 31 Dec 2026; calls, emails and leads come from campaigns starting in Q4.';
     }
   }
 }
@@ -6258,7 +6357,7 @@ const MTG = { data: null, filtered: null, sortKey: 'generated_on', sortDir: -1, 
 
 function setMtgPeriod(period) {
   MTG.period = period;
-  ['all','7d','30d','qtd','q1','q2','q3','custom'].forEach(p => {
+  ['all','7d','30d','qtd','q1','q2','q3','q4','custom'].forEach(p => {
     const el = document.getElementById(`mtg-${p}`);
     if (el) el.classList.toggle('active', p === period);
   });
@@ -6285,6 +6384,8 @@ function setMtgPeriod(period) {
       lbl.textContent = 'Q2 2026 (Apr–Jun) · 🔒 Frozen';
     } else if (period === 'q3') {
       lbl.textContent = 'Q3 2026 (Jul–Sep) · 🔒 Frozen';
+    } else if (period === 'q4') {
+      lbl.textContent = rptFrozenKey('q4') ? 'Q4 2026 (Oct–Dec) · 🔒 Frozen' : 'Q4 2026 (Oct–Dec) · live until frozen on 7 Jan 2027';
     } else if (period === 'all') {
       lbl.textContent = 'Since Apr 1, 2026';
     } else {
@@ -6397,8 +6498,11 @@ function loadReportingSnapshots() {
 }
 // A frozen-quarter period value → snapshot quarter key, else null.
 function rptFrozenKey(period) {
+  if (period === 'q4') return (REPORTING_SNAP.frozen || []).includes('2026-Q4') ? '2026-Q4' : null;
   return period === 'q1' ? '2026-Q1' : period === 'q2' ? '2026-Q2' : period === 'q3' ? '2026-Q3' : null;
 }
+// Q4 2026 dates, used while Q4 is not frozen yet (live by fixed dates).
+const RPT_Q4_2026 = ['2026-10-01', '2026-12-31'];
 
 // Call-activity meetings (the trend chart's purple "Meeting Generated" line).
 // One row per qualifying outbound call Task (cold or conference), bucketed by
@@ -6700,11 +6804,15 @@ function sortSdrpTable(key) {
 // Monday-start week key (YYYY-MM-DD of that week's Monday). All math in UTC so
 // it never shifts by the viewer's local timezone (e.g. IST) — a mismatch here
 // would make every bucket lookup miss and the chart read as all-zero.
+// Weeks never cross a year: the week holding 1 Jan is split, so its new-year
+// days get the key YYYY-01-01 (Week 1 of that year) and the old-year days stay
+// in the old year's last week (Vaibhav, 28 Dec 2026: weeks restart each year).
 function _weekStart(ymd) {
   const d = new Date(ymd + 'T00:00:00Z');
   const dow = (d.getUTCDay() + 6) % 7;   // 0=Mon … 6=Sun
   d.setUTCDate(d.getUTCDate() - dow);
-  return d.toISOString().slice(0, 10);
+  const mon = d.toISOString().slice(0, 10), jan1 = ymd.slice(0, 4) + '-01-01';
+  return mon < jan1 ? jan1 : mon;
 }
 
 const _MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
@@ -6715,29 +6823,30 @@ function _fmtRange(a, b) {                       // a, b = UTC Date objects
     : `${ma} ${a.getUTCDate()} – ${mb} ${b.getUTCDate()}`;
 }
 
-// Continuous week number + full Mon–Sun date range for a week (given its Monday).
-// Week 1 = the (possibly partial) week containing the program anchor (Apr 1
-// 2026); numbers then count UP continuously with no quarter reset — Week 13 =
-// Jun 22-28, Week 14 = Jun 29-Jul 5, Week 15 = Jul 6-12, … through the year.
-// The anchor week's displayed range is clamped to start at the anchor date.
-// (Buckets always span Mon–Sun, so weekend meetings are included.)
-const TREND_WEEK_ANCHOR = '2026-01-01';   // Week 1 = week of Jan 1, 2026 (full-year view)
+// Week number + date range for a week key (from _weekStart). Numbers restart
+// every year: Week 1 = the (possibly partial) week holding 1 Jan, counting UP
+// with no quarter reset through the year (2026: Week 1 = Jan 1–4, Week 14 =
+// Mar 30 – Apr 5, …, Week 53 = Dec 28–31; 2027: Week 1 = Jan 1–3, Week 2 =
+// Jan 4–10, …). Partial weeks at a year's start/end show only their own days.
+// (Buckets span Mon–Sun inside a year, so weekend meetings are included.)
 // Month-bucket meta from a 'YYYY-MM' key.
 function _monthMeta(ym) {
   const [y, m] = ym.split('-').map(Number);
   const full = ['January','February','March','April','May','June','July','August','September','October','November','December'][m - 1];
   return { lines: [_MON[m - 1], String(y)], tip: `${full} ${y}` };
 }
-function _weekMeta(mondayYMD) {
-  const M    = new Date(mondayYMD + 'T00:00:00Z');
-  const A    = new Date(TREND_WEEK_ANCHOR + 'T00:00:00Z');
-  const aDow = (A.getUTCDay() + 6) % 7;
-  const Amon = new Date(A); Amon.setUTCDate(Amon.getUTCDate() - aDow);   // Monday of the anchor week
+function _weekMeta(weekKey) {
+  const year = weekKey.slice(0, 4);
+  const K    = new Date(weekKey + 'T00:00:00Z');                       // = Monday, or 1 Jan for week 1
+  const A    = new Date(year + '-01-01T00:00:00Z');
+  const Amon = new Date(A); Amon.setUTCDate(Amon.getUTCDate() - (A.getUTCDay() + 6) % 7);   // Monday of week 1
+  const M    = new Date(K); M.setUTCDate(M.getUTCDate() - (K.getUTCDay() + 6) % 7);         // Monday of this week
   const weekNum = Math.round((M - Amon) / (7 * 86400000)) + 1;
-  const dispStart = M < A ? A : M;               // clamp only the anchor week to the anchor date
-  const sun = new Date(M); sun.setUTCDate(sun.getUTCDate() + 6);         // Sunday = full week end
-  const range = _fmtRange(dispStart, sun);
-  return { weekNum, range, lines: [`Week ${weekNum}`, range], tip: `Week ${weekNum} · ${range}` };
+  let sun = new Date(M); sun.setUTCDate(sun.getUTCDate() + 6);                             // Sunday = week end
+  const dec31 = new Date(year + '-12-31T00:00:00Z');
+  if (sun > dec31) sun = dec31;                                                            // year's last week ends 31 Dec
+  const range = _fmtRange(K, sun);
+  return { weekNum, range, lines: [`Week ${weekNum}`, range], tip: `Week ${weekNum} · ${range} ${year}` };
 }
 
 // Weekly "Meeting Generated vs Meeting Done" trend chart.
@@ -6802,9 +6911,14 @@ function renderSdrTrendChart() {
     const [ly, lm] = present[present.length - 1].split('-').map(Number);
     while (y < ly || (y === ly && m <= lm)) { keys.push(`${y}-${String(m).padStart(2, '0')}`); m++; if (m > 12) { m = 1; y++; } }
   } else {
+    // Walk day by day (weeks split at 1 Jan, so they are not always 7 days apart).
     let cur = new Date(present[0] + 'T00:00:00Z');
     const last = new Date(present[present.length - 1] + 'T00:00:00Z');
-    while (cur <= last) { keys.push(cur.toISOString().slice(0, 10)); cur.setUTCDate(cur.getUTCDate() + 7); }
+    while (cur <= last) {
+      const k = _weekStart(cur.toISOString().slice(0, 10));
+      if (keys[keys.length - 1] !== k) keys.push(k);
+      cur.setUTCDate(cur.getUTCDate() + 1);
+    }
   }
 
   // Grow the chart width with the number of weeks/months so each point stays
@@ -7242,6 +7356,8 @@ function applyMtgFilters() {
     const q = Math.floor(today.getMonth() / 3);
     dateStart = localYMD(new Date(today.getFullYear(), q * 3, 1));
     dateEnd   = localYMD(today);
+  } else if (MTG.period === 'q4' && !fk) {
+    [dateStart, dateEnd] = RPT_Q4_2026;
   } else if (MTG.period === 'custom') {
     dateStart = document.getElementById('mtgCustomStart')?.value || '';
     dateEnd   = document.getElementById('mtgCustomEnd')?.value   || '';
@@ -7399,6 +7515,8 @@ function rptDateLabel(period, section) {
     return 'Q2 2026 (Apr–Jun) · 🔒 Frozen';
   } else if(period==='q3') {
     return 'Q3 2026 (Jul–Sep) · 🔒 Frozen';
+  } else if(period==='q4') {
+    return rptFrozenKey('q4') ? 'Q4 2026 (Oct–Dec) · 🔒 Frozen' : 'Q4 2026 (Oct–Dec) · live until frozen on 7 Jan 2027';
   } else if(period==='custom' && section) {
     const cs = RPT[section]?.customStart;
     const ce = RPT[section]?.customEnd;
@@ -7411,7 +7529,7 @@ function rptDateLabel(period, section) {
 function setRptPeriod(section, period) {
   RPT[section].period = period;
   // Update chip active states — mql/sql use 'all' instead of 'qtd'
-  const chips = ['mql','sql'].includes(section) ? ['all','7d','30d','qtd','q1','q2','q3','custom'] : ['7d','30d','qtd','q1','q2','q3','custom'];
+  const chips = ['mql','sql'].includes(section) ? ['all','7d','30d','qtd','q1','q2','q3','q4','custom'] : ['7d','30d','qtd','q1','q2','q3','q4','custom'];
   chips.forEach(p => {
     const el = document.getElementById(`${section}-${p}`);
     if(el) el.classList.toggle('active', p===period);
@@ -7472,7 +7590,13 @@ function fetchRptSection(section) {
   showRptState(section, 'loading');
 
   let url = '';
-  if(section==='mql') {
+  if(period==='q4') {
+    // Q4 2026 not frozen yet — live, by the fixed Q4 dates
+    const [qs, qe] = RPT_Q4_2026;
+    url = section==='mql' ? `/api/mql-leads?start=${qs}&end=${qe}`
+        : section==='sql' ? `/api/sql-leads?start=${qs}&end=${qe}`
+        : `/api/reporting-s1?start=${qs}&end=${qe}`;
+  } else if(section==='mql') {
     if(period==='custom' && RPT.mql.customStart && RPT.mql.customEnd)
       url = `/api/mql-leads?start=${RPT.mql.customStart}&end=${RPT.mql.customEnd}`;
     else
