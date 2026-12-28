@@ -39,7 +39,7 @@ class DB:
     def m(self, mid): return next(x for x in self.t['meetings'] if x['meeting_id'] == mid)
 
 def stored(i, on, **k):
-    d = {c: None for c in CP.STATE_KEYS + CP.DETAIL_KEYS + CP.FILL_ONLY_KEYS}
+    d = {c: None for c in CP.STATE_KEYS + CP.DETAIL_KEYS + CP.FILL_ONLY_KEYS + CP.CONF_KEYS}
     d.update(meeting_id=f'{i}:{on}', lead_id=i, generated_on=on, booked_via='sfdc_field', name_at_meeting=f'Person {i}', superseded_by=None, is_done=False, is_noshow=False, is_sql=False, lead_status='New', generated_by='Matt'); d.update(k); return d
 
 class Completeness(unittest.TestCase):
@@ -92,6 +92,20 @@ class Completeness(unittest.TestCase):
         db = DB([lead('A', '2026-11-02')]); self.go(db, dry_run=True); self.assertEqual(db.writes, 0); os.environ['HISTORY_COMPLETENESS'] = 'off'
         try: self.go(db); self.assertEqual(db.writes, 0); self.assertIn('skipped', CP.summary())
         finally: del os.environ['HISTORY_COMPLETENESS']
+
+    def test_conference_name_and_basis(self):
+        T, V, W = '2026 Q4 November THRIVE Conference', '2026 Q1 February VIVE Conference', '2027 Q1 January HFMA WRS Conference'
+        c = lambda **k: CP.conference(dict({'Meeting_Source__c': 'Conference List'}, **k), '2026-11-02')
+        self.assertEqual(c(Met_At__c=T, Attending_Event__c=V), (T, 'met_at')); self.assertEqual(c(Attending_Event__c=V), (V, 'attending_event')); self.assertEqual(c(), (None, None))
+        self.assertEqual(c(Met_At__c=f'{V};{T}'), (f'{V}; {T}', 'several_met_at'))                              # listed, not guessed
+        self.assertEqual(CP.conference({'Meeting_Source__c': 'Conference List', 'Met_At__c': f'{V};{T}'}, '2026-02-23'), (V, 'met_at'))   # THRIVE was 7 months later
+        self.assertEqual(c(Meeting_Source__c='Cold Outreach', Met_At__c=T), (None, None))
+
+    def test_a_later_conference_never_rewrites_an_old_meeting(self):
+        T, W = '2026 Q1 February VIVE Conference', '2026 Q2 June HFMA Annual Conference'
+        db = DB([lead('A', '2026-02-10', Meeting_Source__c='Conference List', Met_At__c=W), lead('B', '2026-02-10', Meeting_Source__c='Events', Met_At__c=T)],
+                [stored('A', '2026-02-10', source='Conference List', conference=T, conference_basis='attending_event'), stored('B', '2026-02-10', source='Events')]); self.go(db)
+        self.assertEqual((db.m('A:2026-02-10')['conference'], db.m('B:2026-02-10')['conference']), (T, T))
 
     def test_order_in_flush(self):
         s = open(os.path.join(ROOT, 'history.py')).read(); i = [s.index(f"('{n}', lambda") for n in ('meetings', 'completeness', 'attribution')]; self.assertEqual(i, sorted(i))
