@@ -634,7 +634,15 @@ def save_sdrs(sdrs):
     _atomic_write_json(SDRS_FILE, sdrs)
 SF_ORG      = os.environ.get('SF_ORG',      'vaibhavkumar@rapidclaims.ai')
 SF_BASE_URL = os.environ.get('SF_BASE_URL', 'https://data-page-6243.my.salesforce.com')
-NPV_START_DATE = '2026-07-01T00:00:00Z'   # Q3 2026: Opportunities created after 30 June 2026
+# S1 / NPV window behind the Dashboard S1 tile, the Slack "S1" line and the SDR
+# stats: Opportunities created on or after this moment. 2026 counted deals from
+# 1 Jul 2026 (Q3 onwards). From 1 Jan 2027 (IST) the count restarts at 1 Jan 2027
+# (Vaibhav, 28 Dec 2026). A function, not a constant, so the switch happens by
+# itself on the first sync of 2027 with no deploy on the day.
+NPV_START_2026 = '2026-07-01T00:00:00Z'
+NPV_START_2027 = '2027-01-01T00:00:00Z'
+def npv_start(today_ist=None):
+    return NPV_START_2027 if (today_ist or _ist_today()) >= '2027-01-01' else NPV_START_2026
 
 # ── Admin access ──────────────────────────────────────────────────────────────
 # ADMIN_TOKEN comes ONLY from the environment (Railway variable). There is no
@@ -1173,6 +1181,15 @@ SFDC_NAME_MAP = {
     'Hussain Abubaker':      'Hussain Abubaker',
     'Armaan Armaan':         'Armaan',              # SFDC user record is 'Armaan Armaan'
     'Armaan':                'Armaan',
+    # ── 2027 POD joiners (SFDC users seen 28 Dec 2026) ──
+    'Chandan':               'Chandan Gowda',
+    'Chandan Gowda':         'Chandan Gowda',
+    'Sahil':                 'Sahil Sharma',
+    'Sahil Sharma':          'Sahil Sharma',
+    'Diksha':                'Diksha Mazumder',
+    'Diksha Mazumder':       'Diksha Mazumder',
+    'Neha':                  'Neha D',
+    'Neha D':                'Neha D',
     # ── Other / alumni SDRs ───────────────────────────────────────────────────
     'Felix':                 'Felix Sam',
     'Felix Sam':             'Felix Sam',
@@ -1235,6 +1252,10 @@ KNOWN_SDRS = {
     'sriram':    'SriRam',
     'sukhneet':  'Sukhneet Sukhneet',
     'sukhneeth': 'Sukhneet Sukhneet',
+    # 2027 POD joiners (only used when a new campaign has no SDR owner filled)
+    'chandan':   'Chandan Gowda',
+    'sahil':     'Sahil Sharma',
+    'diksha':    'Diksha Mazumder',
     # Other / alumni
     'felix':     'Felix Sam',
     'hursh':     'Hursh',
@@ -1672,8 +1693,8 @@ def campaign_metrics(c, start_override=None, end_override=None):
 def fetch_sdr_opp_stats(start_date=None, end_date=None):
     """Return {display_name: {'s1': count, 'npv': amount}} for Opportunities
     where SDR_Owner__c is filled, within the given date range.
-    Defaults to NPV_START_DATE → present."""
-    start = f"{start_date}T00:00:00Z" if start_date else NPV_START_DATE
+    Defaults to npv_start() → present."""
+    start = f"{start_date}T00:00:00Z" if start_date else npv_start()
     end_clause = f" AND CreatedDate <= {end_date}T23:59:59Z" if end_date else ""
     q_str = (f"SELECT SDR_Owner__c, COUNT(Id), SUM(Amount) FROM Opportunity "
              f"WHERE CreatedDate >= {start} "
@@ -2474,7 +2495,7 @@ def api_sdr_detail():
     # leads by Meeting_Generated_on so the drill-down matches the quarter's numbers.
     frm = (request.args.get('from') or '').strip()
     to  = (request.args.get('to')   or '').strip()
-    opp_start = f"{frm}T00:00:00Z" if frm else NPV_START_DATE
+    opp_start = f"{frm}T00:00:00Z" if frm else npv_start()
     opp_end   = f" AND CreatedDate <= {to}T23:59:59Z" if to else ""
     lead_dt   = ""
     if frm: lead_dt += f" AND Meeting_Generated_on__c >= {frm}"
@@ -2648,7 +2669,7 @@ def api_s1_opportunities():
     """Return Opportunities. Optional ?sdr=DisplayName and/or ?segment=SegmentName.
     When segment is provided, returns opps from converted leads in that segment's campaigns
     (consistent with how s1_created is calculated per campaign).
-    Without segment, returns all opps with SDR_Owner__c since NPV_START_DATE."""
+    Without segment, returns all opps with SDR_Owner__c since npv_start()."""
     sdr_display = request.args.get('sdr',      '').strip()
     segment     = request.args.get('segment',  '').strip()
     pod_team    = request.args.get('pod_team', '').strip()
@@ -2682,7 +2703,7 @@ def api_s1_opportunities():
         sdr_clause = f" AND {sdr_in_clause('SDR_Owner__c', sdr_display)}" if sdr_display else ''
         q_str = (f"SELECT Id, Name, Amount, StageName, Account.Name, SDR_Owner__c, CreatedDate "
                  f"FROM Opportunity "
-                 f"WHERE CreatedDate >= {NPV_START_DATE} "
+                 f"WHERE CreatedDate >= {npv_start()} "
                  f"AND SDR_Owner__c != null"
                  f"{sdr_clause} "
                  f"ORDER BY CreatedDate DESC NULLS LAST LIMIT 500")
