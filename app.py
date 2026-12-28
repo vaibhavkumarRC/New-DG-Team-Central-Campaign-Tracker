@@ -448,6 +448,60 @@ def meetings_from_ledger(meetings, start=None, end=None):
     )
     return total, breakdown
 
+# ── Outcome of the meetings counted in "Mtgs Generated" (Vaibhav, 28 Dec 2026) ─
+# The Dashboard's Mtgs Done / No Show tiles describe the SAME meetings as the
+# Mtgs Generated tile: each campaign's ledger meetings inside its window (exactly
+# what meetings_from_ledger counts), classified by the lead's CURRENT Salesforce
+# status. done = DEFS.is_done (any "Meeting Done…" status or S1 Converted);
+# noshow = "Meeting No Show"; cancelled = "Meeting Cancelled/Declined"; open =
+# everything else (scheduled, rescheduled, status blank, lead no longer in SFDC).
+MEETING_OUTCOMES = ('done', 'noshow', 'cancelled', 'open')
+
+def meeting_outcome(meeting_status, lead_status):
+    if DEFS.is_done(meeting_status, lead_status):
+        return 'done'
+    if meeting_status == 'Meeting No Show':
+        return 'noshow'
+    if meeting_status == 'Meeting Cancelled/Declined':
+        return 'cancelled'
+    return 'open'
+
+def counted_meeting_ids(ledger, camp):
+    """Lead ids of the meetings this campaign counts in Mtgs Generated."""
+    entry = ledger.get(str(camp.get('id') or '')) or {}
+    meetings = entry.get('meetings', entry) if isinstance(entry, dict) and 'meetings' in entry else {}
+    start = (camp.get('start_date') or '').strip()
+    end   = (camp.get('end_date') or '').strip()
+    return [lid for lid, m in (meetings or {}).items()
+            if (not start or (m.get('date') or '') >= start)
+            and (not end or (m.get('date') or '') <= end)]
+
+def fetch_meeting_statuses(lead_ids):
+    """{lead_id: (Meeting_Status__c, Status)} for these leads, or None if any
+    Salesforce batch failed (callers then keep their previous numbers). A lead
+    missing from the answer (merged/deleted) is simply absent → 'open'."""
+    out = {}
+    ids = sorted(set(lead_ids))
+    for i in range(0, len(ids), _BATCH_SIZE):
+        batch = ids[i:i + _BATCH_SIZE]
+        res = soql("SELECT Id, Meeting_Status__c, Status FROM Lead WHERE Id IN ("
+                   + ','.join(f"'{x}'" for x in batch) + ")", paginate=False)
+        if res is None or 'records' not in res:
+            return None
+        for r in res['records']:
+            out[r.get('Id')] = (r.get('Meeting_Status__c'), r.get('Status'))
+    return out
+
+def campaign_meeting_outcomes(camps, ledger, statuses):
+    """{campaign_id: {'gen_done', 'gen_noshow', 'gen_cancelled', 'gen_open'}}."""
+    result = {}
+    for c in camps:
+        counts = {f'gen_{k}': 0 for k in MEETING_OUTCOMES}
+        for lid in counted_meeting_ids(ledger, c):
+            counts['gen_' + meeting_outcome(*statuses.get(lid, (None, None)))] += 1
+        result[c['id']] = counts
+    return result
+
 def meetings_leads_from_ledger(meetings, start=None, end=None):
     """Return list of lead dicts for the meetings modal, optionally date-filtered."""
     rows = [(lid, data) for lid, data in meetings.items()]
@@ -1869,6 +1923,29 @@ def _run_sync():
     global_sql    = cnt(soql("SELECT COUNT(Id) FROM Lead WHERE Status = 'SQL'")) or 0
     global_s1     = sum(v['s1'] for v in sdr_opp_stats.values()) if sdr_opp_stats else 0
 
+    # Outcome of the meetings counted in Mtgs Generated (per campaign + totals).
+    # If Salesforce fails, every campaign keeps its previous numbers.
+    _old_gen = {c['id']: c for c in (cache.get('campaigns') or [])}
+    try:
+        with _ledger_lock:
+            _ledger_now = load_ledger()
+        _gen_ids = [lid for r in results for lid in counted_meeting_ids(_ledger_now, r)]
+        _statuses = fetch_meeting_statuses(_gen_ids)
+    except Exception as _ge:
+        print(f'[meeting outcomes] failed: {_ge}')
+        _statuses = None
+    if _statuses is not None:
+        _outcomes = campaign_meeting_outcomes(results, _ledger_now, _statuses)
+        for r in results:
+            r.update(_outcomes.get(r['id'], {}))
+    else:
+        cache.setdefault('errors', []).append('Meeting outcomes (Mtgs Done / No Show tiles): Salesforce lookup failed — kept previous numbers')
+        for r in results:
+            prev = _old_gen.get(r['id'], {})
+            for k in MEETING_OUTCOMES:
+                r[f'gen_{k}'] = prev.get(f'gen_{k}', 0)
+    gen_totals = {f'gen_{k}': sum(r.get(f'gen_{k}', 0) for r in results) for k in MEETING_OUTCOMES}
+
     # ── Protect against wiping good cached data with silent query failures ────
     # If a sync produces 0 calls/emails for a campaign that previously had
     # non-zero values, keep the old numbers (Salesforce rate limit or network
@@ -1895,6 +1972,7 @@ def _run_sync():
         'meeting_noshow': global_noshow,
         'sql_gen':        global_sql,
         's1':             global_s1,
+        **gen_totals,
     }
     if all(v == 0 for v in new_totals.values()) and any(v > 0 for v in old_totals.values()):
         new_totals = old_totals  # keep old totals — new ones look like query failures
@@ -1945,6 +2023,22 @@ def persist_cache():
     except Exception as e:
         print(f'[cache] save error: {e}')
 
+def no_show_rate(done, noshow):
+    """No-shows as a share of meetings that reached a result (done + no-show)."""
+    return round(100 * noshow / (done + noshow)) if (done + noshow) else 0
+
+def _slack_meetings_line(camps, totals):
+    """Same meetings as the Dashboard tiles: generated, and how many of THOSE
+    were done / no-show (falls back to the old all-time counts before the
+    first sync that computes them)."""
+    if 'gen_done' not in totals:
+        return f"🤝 Meetings Done: *{totals.get('meeting_done', 0)}*    🚫 No-Show: *{totals.get('meeting_noshow', 0)}*"
+    gen    = sum(c.get('meetings', 0) or 0 for c in camps)
+    done   = totals.get('gen_done', 0)
+    noshow = totals.get('gen_noshow', 0)
+    return (f"🤝 Mtgs Generated: *{gen:,}*    ✅ Done: *{done:,}*    🚫 No-Show: *{noshow:,}* "
+            f"({no_show_rate(done, noshow)}% no-show rate)")
+
 def _notify_slack_sync():
     """Post a sync-status summary to Slack via an incoming webhook.
     On a fatal crash, sends the full traceback (file + line) for debugging.
@@ -1984,7 +2078,7 @@ def _notify_slack_sync():
             f"🕒 {ts}",
             f"📊 Campaigns synced: *{len(camps)}*",
             f"📞 Calls: *{calls:,}*    ✉️ Emails: *{emails:,}*",
-            f"🤝 Meetings Done: *{totals.get('meeting_done', 0)}*    🚫 No-Show: *{totals.get('meeting_noshow', 0)}*",
+            _slack_meetings_line(camps, totals),
             f"💎 SQL: *{totals.get('sql_gen', 0)}*    🏆 S1: *{totals.get('s1', 0)}*",
             f"🗄️ {history.summary()}",
         ]
@@ -2265,6 +2359,24 @@ def api_camps_import():
     save_campaigns(data)
     return jsonify({'imported': len(data)}), 200
 
+def _filter_meetings_by_outcome(leads, outcome):
+    """Keep the meetings whose lead's current SFDC status gives this outcome and
+    add 'meeting_status' to each. If Salesforce fails, returns an empty list
+    (the tile keeps its synced number)."""
+    if outcome not in MEETING_OUTCOMES:
+        return []
+    st = fetch_meeting_statuses([l['id'] for l in leads if l.get('id')])
+    if st is None:
+        return []
+    out = []
+    for l in leads:
+        ms, ls = st.get(l.get('id'), (None, None))
+        if meeting_outcome(ms, ls) == outcome:
+            shown = ms or ('S1 Converted' if ls == 'S1 Converted' else
+                           ('Lead not in Salesforce' if l.get('id') not in st else 'Status blank'))
+            out.append({**l, 'meeting_status': shown})
+    return out
+
 @app.route('/api/meetings-leads')
 def api_meetings_leads():
     """Return leads where Meeting_Generated_on__c is not null. Optional ?campaign= or ?segment= filter.
@@ -2282,6 +2394,9 @@ def api_meetings_leads():
     camp_period_start = request.args.get('camp_start', '').strip() or None
     camp_period_end   = request.args.get('camp_end',   '').strip() or None
     camp_status       = request.args.get('camp_status', '').strip()   # Active|Completed|Paused
+    # ?outcome=done|noshow|cancelled|open — only those meetings, by the lead's
+    # current SFDC status (the Dashboard's Mtgs Done / No Show tiles)
+    outcome           = request.args.get('outcome', '').strip()
     if camp:
         # Serve from frozen ledger — immune to lead reassignment
         camps_cfg = load_campaigns()
@@ -2298,6 +2413,8 @@ def api_meetings_leads():
             leads = meetings_leads_from_ledger(meetings, start or None, end or None)
             for l in leads:
                 l['campaign'] = camp
+            if outcome:
+                leads = _filter_meetings_by_outcome(leads, outcome)
             return jsonify({'leads': leads, 'total': len(leads)})
 
         # Fallback to live query if campaign not in ledger yet
@@ -2356,6 +2473,8 @@ def api_meetings_leads():
             all_leads.extend(rows)
 
         all_leads.sort(key=lambda l: l.get('date', ''), reverse=True)
+        if outcome:
+            all_leads = _filter_meetings_by_outcome(all_leads, outcome)
         return jsonify({'leads': all_leads, 'total': len(all_leads)})
 
     result = soql(q)

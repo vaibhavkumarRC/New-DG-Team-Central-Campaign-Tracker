@@ -3554,8 +3554,19 @@ function renderDashboard() {
   const noFilter = S.dashSdrFilter === 'All' && S.dashSegmentFilter === 'All' && S.dashPodFilter === 'All' && S.dashTypeFilter === 'All' && S.campPerfFilter === 'All';
   const globT    = src.totals || {};
 
-  const totalMtgDone  = noFilter ? (globT.meeting_done   ?? sum(cps,'meeting_done'))   : sum(cps,'meeting_done');
-  const totalNoShow   = noFilter ? (globT.meeting_noshow ?? sum(cps,'meeting_noshow')) : sum(cps,'meeting_noshow');
+  // Mtgs Done / No Show describe the SAME meetings as Mtgs Generated: the outcome
+  // (current SFDC status) of each campaign's counted meetings, summed over the
+  // campaigns in view (Vaibhav, 28 Dec 2026). Each meeting counts in one campaign,
+  // so the sum never double-counts. Falls back to the old counts until the first
+  // sync that computes gen_* has run.
+  const hasGen        = cps.some(c => c.gen_done !== undefined);
+  const totalMtgDone  = hasGen ? sum(cps,'gen_done')
+                      : (noFilter ? (globT.meeting_done   ?? sum(cps,'meeting_done'))   : sum(cps,'meeting_done'));
+  const totalNoShow   = hasGen ? sum(cps,'gen_noshow')
+                      : (noFilter ? (globT.meeting_noshow ?? sum(cps,'meeting_noshow')) : sum(cps,'meeting_noshow'));
+  const totalMtgCancelled = sum(cps,'gen_cancelled');
+  const totalMtgOpen      = sum(cps,'gen_open');
+  const noShowRate    = (totalMtgDone + totalNoShow) ? Math.round(100 * totalNoShow / (totalMtgDone + totalNoShow)) : 0;
   const totalSqlGen   = noFilter ? (globT.sql_gen        ?? sum(cps,'sql_gen'))        : sum(cps,'sql_gen');
 
   // S1: when no filters are active, use globT.s1 (sum from Salesforce across ALL SDRs).
@@ -3585,8 +3596,11 @@ function renderDashboard() {
   const _cst   = S.campPerfFilter;   // 'All'|'Active'|'Completed'|'Paused'
   const _type  = S.dashTypeFilter !== 'All' ? S.dashTypeFilter.replace(/'/g,"\\'") : '';
   const meetingsOnClick  = `openMeetingsModal('','${_sdr}','${_seg}','${_pod}','${_pStart}','${_pEnd}','${_cst}','${_type}')`;
-  const mtgDoneOnClick   = `openStatusLeadsModal('done','${_sdr}','${_seg}','${_pod}','${_pStart}','${_pEnd}','${_cst}','${_type}')`;
-  const noShowOnClick    = `openStatusLeadsModal('noshow','${_sdr}','${_seg}','${_pod}','${_pStart}','${_pEnd}','${_cst}','${_type}')`;
+  const mtgDoneOnClick   = hasGen ? `openMeetingsModal('','${_sdr}','${_seg}','${_pod}','${_pStart}','${_pEnd}','${_cst}','${_type}','done')`
+                                  : `openStatusLeadsModal('done','${_sdr}','${_seg}','${_pod}','${_pStart}','${_pEnd}','${_cst}','${_type}')`;
+  const noShowOnClick    = hasGen ? `openMeetingsModal('','${_sdr}','${_seg}','${_pod}','${_pStart}','${_pEnd}','${_cst}','${_type}','noshow')`
+                                  : `openStatusLeadsModal('noshow','${_sdr}','${_seg}','${_pod}','${_pStart}','${_pEnd}','${_cst}','${_type}')`;
+  const mtgOtherOnClick  = `openMeetingsModal('','${_sdr}','${_seg}','${_pod}','${_pStart}','${_pEnd}','${_cst}','${_type}','other')`;
   const sqlOnClick       = `openStatusLeadsModal('sql','${_sdr}','${_seg}','${_pod}','${_pStart}','${_pEnd}','${_cst}','${_type}')`;
   const s1OnClick        = `openS1Modal('${_sdr}','${_seg}','${_pod}','${_cst}','${_type}')`;
 
@@ -3616,7 +3630,11 @@ function renderDashboard() {
     {label:'LinkedIn Msgs Sent',    value:fmt(totalLiMsg),   sub:'click for leads + trend', icon:'💬', color:'#7F77DD', clickable:true, onclick:"openLinkedInModal('msg_sent')"},
     {label:'LinkedIn Replies',      value:fmt(totalLiReply), sub:'click for leads + trend', icon:'↩️', color:'#D85A30', clickable:true, onclick:"openLinkedInModal('msg_reply')"},
     {label:'Mtgs Generated', value:fmt(totalMeetings),    sub:'Click to see leads',                                 icon:'🤝', color:'var(--green)',  clickable:true, onclick:meetingsOnClick},
-    {label:'Mtgs Done',      value:fmt(totalMtgDone),     sub:'Click to see leads',                                 icon:'✅', color:'#34D399',        clickable:true, onclick:mtgDoneOnClick},
+    {label:'Mtgs Done',      value:fmt(totalMtgDone),     sub: hasGen ? `${pct(totalMtgDone,totalMeetings)} of generated · click to see leads` : 'Click to see leads', icon:'✅', color:'#34D399', clickable:true, onclick:mtgDoneOnClick},
+    ...(hasGen ? [
+    {label:'No Shows',       value:fmt(totalNoShow),      sub:`${noShowRate}% no-show rate (of done + no-show) · click to see leads`, icon:'🚫', color:'var(--red)', clickable:true, onclick:noShowOnClick},
+    {label:'Cancelled / Not Updated', value:fmt(totalMtgCancelled + totalMtgOpen), sub:`${fmt(totalMtgCancelled)} cancelled · ${fmt(totalMtgOpen)} scheduled or status not updated · click to see leads`, icon:'⏳', color:'var(--text-muted)', clickable:true, onclick:mtgOtherOnClick},
+    ] : []),
   ];
 
   // ── Stale campaign alert ─────────────────────────────────────────────────
@@ -3742,7 +3760,7 @@ function renderDashboard() {
               <td class="td-num" style="color:var(--amber)" title="${uE} unique leads emailed · ${nE} not yet emailed">${fmt(uE)}</td>
               <td class="td-num" title="Avg email attempts per emailed lead">${aE > 0 ? aE.toFixed(1) : '—'}</td>
               <td class="td-num" style="color:var(--green);font-weight:800">${fmt(c.meetings)}</td>
-              <td class="td-num" style="color:#34D399;font-weight:700">${fmt(c.meeting_done||0)}</td>
+              <td class="td-num" style="color:#34D399;font-weight:700">${fmt((c.gen_done !== undefined ? c.gen_done : c.meeting_done)||0)}</td>
               <td class="td-num" style="color:#A78BFA;font-weight:700">${fmt(c.sql_gen||0)}</td>
               <td class="td-num" style="color:#F472B6;font-weight:700">${fmt(c.s1_created)}${c.s1_is_manual?'<span title="Manually set" style="font-size:9px;margin-left:3px;opacity:.7">✏️</span>':''}</td>
             </tr>`;
@@ -5415,8 +5433,14 @@ function exportMeetingsCSV() {
   );
 }
 
-async function openMeetingsModal(campaignName, sdrFilter, segmentFilter, podFilter, startDate, endDate, campStatus, campaignType) {
+// outcome (optional): 'done' | 'noshow' | 'other' (cancelled + scheduled/not updated)
+// — only those meetings among the ones counted in Mtgs Generated.
+const MEETING_OUTCOME_TITLES = { done: '✅ Meetings Done — of meetings generated', noshow: '🚫 No Shows — of meetings generated', other: '⏳ Cancelled / Not Updated — of meetings generated' };
+async function openMeetingsModal(campaignName, sdrFilter, segmentFilter, podFilter, startDate, endDate, campStatus, campaignType, outcome) {
   q('meetingsOverlay').classList.add('open');
+  const _titleEl = q('meetingsOverlay').querySelector('.modal-title');
+  // Always set the title (the status pop-up reuses this modal and leaves its own title behind)
+  if (_titleEl) _titleEl.textContent = outcome ? MEETING_OUTCOME_TITLES[outcome] : '🤝 Meetings Generated — Lead Details';
   q('meetingsSearch').value = '';
   const periodNote = startDate ? ` · ${fmtDay(startDate)} – ${fmtDay(endDate||startDate)}` : '';
   const _ctxLabel = campaignName ? `Campaign: ${campaignName}`
@@ -5445,9 +5469,19 @@ async function openMeetingsModal(campaignName, sdrFilter, segmentFilter, podFilt
       if (endDate)       url += `${url.includes('?')?'&':'?'}camp_end=${endDate}`;
       if (campStatus && campStatus !== 'All') url += `${url.includes('?')?'&':'?'}camp_status=${campStatus}`;
     }
-    const r   = await fetch(url);
-    const d   = await r.json();
-    _meetingsAllLeads = d.leads || [];
+    let leadsOut;
+    if (outcome === 'other') {
+      // cancelled + open (scheduled / rescheduled / blank / lead gone)
+      const sep = url.includes('?') ? '&' : '?';
+      const [a, b] = await Promise.all([fetch(url + sep + 'outcome=cancelled').then(x => x.json()),
+                                        fetch(url + sep + 'outcome=open').then(x => x.json())]);
+      leadsOut = [...(a.leads || []), ...(b.leads || [])].sort((x, y) => (y.date || '').localeCompare(x.date || ''));
+    } else {
+      if (outcome) url += `${url.includes('?')?'&':'?'}outcome=${outcome}`;
+      const r = await fetch(url);
+      leadsOut = ((await r.json()).leads) || [];
+    }
+    _meetingsAllLeads = leadsOut;
     const ctx = campaignName ? `Campaign: ${campaignName}`
       : (sdrFilter ? `SDR: ${sdrFilter}` : (segmentFilter ? `Segment: ${segmentFilter}` : (podFilter ? `POD: ${podFilter}` : 'All campaigns')));
     q('meetingsModalSub').textContent = `${ctx}${campaignName?'':periodNote} · ${_meetingsAllLeads.length} meetings`;
@@ -5491,6 +5525,7 @@ function renderMeetingsTable(leads) {
         <th>Campaign</th>
         <th>SDR</th>
         <th>Date</th>
+        ${leads.some(l => l.meeting_status) ? '<th>Meeting Status (SFDC)</th>' : ''}
       </tr></thead>
       <tbody>
         ${leads.map((l,i)=>`
@@ -5506,6 +5541,7 @@ function renderMeetingsTable(leads) {
             <td style="color:var(--text-muted);font-size:11.5px;max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(l.campaign)}">${esc(l.campaign)}</td>
             <td style="color:var(--green);font-weight:600;white-space:nowrap">${esc(l.sdr)}</td>
             <td style="color:var(--text-dim);white-space:nowrap">${fmtMtgDate(l.date)}</td>
+            ${l.meeting_status ? `<td style="color:var(--text-muted);white-space:nowrap">${esc(l.meeting_status)}</td>` : ''}
           </tr>`).join('')}
       </tbody>
     </table>`;
