@@ -315,7 +315,10 @@ def _week_list(today=None):
             'week':  cur.isoformat(),
             'end':   sunday.isoformat(),
             'state': state,
-            'label': f"{cur.strftime('%b %-d')} – {sunday.strftime('%b %-d')}",
+            # Year on every label (29 Dec 2026): Weekly Review now runs into a
+            # second year, and "Jan 5 – Jan 11" alone can't say which January.
+            # The week's Sunday decides the year, so "Dec 28 – Jan 3, 2027".
+            'label': f"{cur.strftime('%b %-d')} – {sunday.strftime('%b %-d')}, {sunday.year}",
             'month': cur.strftime('%Y-%m'),
         })
         cur += timedelta(days=7)
