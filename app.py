@@ -1361,8 +1361,12 @@ def cnt(res):
 # ── Period date helpers ───────────────────────────────────────────────────────
 
 def period_dates(period, custom_start=None, custom_end=None):
-    """Return (start_str, end_str) as YYYY-MM-DD for SOQL date filters."""
-    today = date.today()
+    """Return (start_str, end_str) as YYYY-MM-DD for SOQL date filters.
+
+    "Today" is the India date, not the server's. The server runs on UTC, so from
+    midnight to 5:30 AM IST its date is still yesterday — on 1 Jan 2027 the
+    Dashboard's QTD would have kept showing Q4 2026 for those hours (29 Dec 2026)."""
+    today = datetime.strptime(_ist_today(), '%Y-%m-%d').date()
     if period == '7d':
         start = today - timedelta(days=7)
     elif period == '30d':
@@ -2712,7 +2716,9 @@ def api_time_data():
         return jsonify({'error': 'Invalid period. Use 7d, 30d, qtd, or custom with start/end.'}), 400
 
     # ── Serve from cache if fresh (custom ranges are never cached) ──────────
-    cache_key = period if period != 'custom' else None
+    # The window's dates are part of the key, so an entry cached late on 31 Dec
+    # (QTD = Q4) is never served after midnight IST, when QTD means Q1.
+    cache_key = f'{period}|{start}|{end}' if period != 'custom' else None
     if cache_key:
         cached = period_cache.get(cache_key)
         if cached and not refresh:

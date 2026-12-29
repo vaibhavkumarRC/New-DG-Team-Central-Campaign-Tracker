@@ -2366,6 +2366,16 @@ const pct  = (a,b) => (b > 0 ? (a/b*100).toFixed(1)+'%' : '—');
 const esc  = s => (s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
 const q    = id => document.getElementById(id);
 const fmtDate = iso => { if(!iso) return '—'; const d=new Date(iso); return d.toLocaleString('en-US',{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'}); };
+// Sync timestamps (last_sync, synced_at) are written by the server as UTC with no
+// zone marker, so the browser misread them as local time: the 5:01 AM IST sync
+// showed as "Dec 28, 11:31 PM". Read them as UTC and always show India time.
+const fmtSyncTime = iso => {
+  if (!iso) return '—';
+  const s = /([zZ]|[+-]\d\d:?\d\d)$/.test(iso) ? iso : iso + 'Z';
+  const d = new Date(s);
+  if (isNaN(d)) return '—';
+  return d.toLocaleString('en-US', { timeZone: 'Asia/Kolkata', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' IST';
+};
 const fmtDay  = s => { if(!s) return '—'; const d=new Date(s+'T00:00:00'); return d.toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'}); };
 const sum = (arr,k) => arr.reduce((t,r)=>t+(Number(r[k])||0),0);
 
@@ -2548,26 +2558,33 @@ function updateSyncStatus() {
     label.textContent = S.data.last_sync ? 'Live' : 'Not synced';
     btn.disabled    = false;
     txt.textContent = '↺ Sync Now';
-    if(lsl) lsl.textContent = S.data.last_sync ? `Last synced: ${fmtDate(S.data.last_sync)}` : '';
+    if(lsl) lsl.textContent = S.data.last_sync ? `Last synced: ${fmtSyncTime(S.data.last_sync)}` : '';
   }
 }
 
-function secsUntil5amIST() {
-  const now = new Date();
-  const nowUTC = now.getTime() + now.getTimezoneOffset() * 60000;
-  const nowIST = new Date(nowUTC + 5.5 * 3600000);
-  const next5am = new Date(nowIST);
-  next5am.setHours(5, 0, 0, 0);
-  if (nowIST >= next5am) next5am.setDate(next5am.getDate() + 1);
-  return Math.floor((next5am - nowIST) / 1000);
+// Seconds until the next scheduled sync: 5 AM or 5 PM IST, whichever is sooner.
+// (Before 29 Dec 2026 this counted only to 5 AM, so all afternoon it showed
+// ~20 hours while the 5 PM sync was a few hours away.)
+const SYNC_HOURS_IST = [5, 17];
+function secsUntilNextSyncIST(nowMs = Date.now()) {
+  const IST_MS = 5.5 * 3600000, DAY_MS = 86400000;
+  const istMs = nowMs + IST_MS;                       // IST wall clock, read with UTC getters
+  const dayStart = istMs - (((istMs % DAY_MS) + DAY_MS) % DAY_MS);
+  for (const d of [0, 1]) {
+    for (const h of SYNC_HOURS_IST) {
+      const t = dayStart + d * DAY_MS + h * 3600000;
+      if (t > istMs) return Math.floor((t - istMs) / 1000);
+    }
+  }
+  return 12 * 3600;                                   // unreachable; safe fallback
 }
 
 function startCountdown() {
-  S.countdown = secsUntil5amIST();
+  S.countdown = secsUntilNextSyncIST();
   clearInterval(S.cTimer);
   S.cTimer = setInterval(()=>{
     S.countdown--;
-    if (S.countdown <= 0) { fetchData(); S.countdown = secsUntil5amIST(); }
+    if (S.countdown <= 0) { fetchData(); S.countdown = secsUntilNextSyncIST(); }
     const h = Math.floor(S.countdown / 3600);
     const m = String(Math.floor((S.countdown % 3600) / 60)).padStart(2,'0');
     const s = String(S.countdown % 60).padStart(2,'0');
@@ -5039,7 +5056,7 @@ function openModal(id) {
     </div>` : ''}
 
     <div style="margin-top:16px;padding:12px 14px;background:var(--surface2);border-radius:8px;border:1px solid var(--border);font-size:11px;color:var(--text-dim)">
-      📅 Last synced: ${c.synced_at ? fmtDate(c.synced_at) : 'Not yet synced'}
+      📅 Last synced: ${c.synced_at ? fmtSyncTime(c.synced_at) : 'Not yet synced'}
     </div>`;
 
   const editBtn = q('modalEditBtn');
@@ -6718,6 +6735,17 @@ function populateSdrpTableQuarters() {
 function sdrpTableBounds() {
   return (SDRP.tableQuarter && SDRP.tableQuarter !== 'all') ? quarterBounds(SDRP.tableQuarter) : sdrpDateBounds();
 }
+// S1 column window. Same as the table window, but an open end is filled in so S1
+// always covers the SAME span as the meeting columns. Before this, "All + All
+// quarters" fell back to the server's S1 window (npv_start: 1 Jul 2026, then
+// 1 Jan 2027 from the new year) while the meeting columns cover everything since
+// 1 Jan 2026 — so on 1 Jan 2027 the S1 column would have dropped every 2026 S1
+// while the meetings next to it still counted 2026 (Vaibhav, 29 Dec 2026).
+const SDRP_DATA_START = '2026-01-01';   // first day of TREND_ROWS / call-meetings data
+function sdrpS1Bounds() {
+  const [f, t] = sdrpTableBounds();
+  return [f || SDRP_DATA_START, t || _istToday()];
+}
 
 function sdrpDateBounds() {
   const today = new Date();
@@ -6882,7 +6910,9 @@ function _weekMeta(weekKey) {
   const dec31 = new Date(year + '-12-31T00:00:00Z');
   if (sun > dec31) sun = dec31;                                                            // year's last week ends 31 Dec
   const range = _fmtRange(K, sun);
-  return { weekNum, range, lines: [`Week ${weekNum}`, range], tip: `Week ${weekNum} · ${range} ${year}` };
+  // Axis carries the year ('26 / '27): weeks restart every year, so on "All
+  // quarters" Week 2 of 2026 and Week 2 of 2027 must not look the same.
+  return { weekNum, range, lines: [`W${weekNum} '${year.slice(2)}`, range], tip: `Week ${weekNum} · ${range} ${year}` };
 }
 
 // Weekly "Meeting Generated vs Meeting Done" trend chart.
@@ -7051,13 +7081,13 @@ function renderSdrPerfTable() {
       if (SDRP_IS_S1(r))     agg[n].s1     += 1;
     });
     list = Object.values(agg);
-    // S1 Created = opportunity-based count (SDR_Owner__c). Quarter-specific opp
-    // count when a quarter is selected, else all-time (sdr_stats).
-    // S1 scoped to the table's date window (a selected quarter OR a period button
-    // like QTD). All-time (sdr_stats) only when there's no window (All + All).
-    const [s1f, s1t] = sdrpTableBounds();
+    // S1 Created = opportunity-based count (SDR_Owner__c), scoped to the table's
+    // date window (a selected quarter OR a period button like QTD). "All + All
+    // quarters" now uses 1 Jan 2026 → today (sdrpS1Bounds), the same span as the
+    // meeting columns. sdr_stats is only the brief fallback while that loads.
+    const [s1f, s1t] = sdrpS1Bounds();
     let winS1 = null;
-    if (s1f && s1t) {
+    {
       const key = `${s1f}|${s1t}`;
       if (SDRP_WIN_S1[key] && SDRP_WIN_S1[key] !== 'loading') winS1 = SDRP_WIN_S1[key];
       else loadWindowS1(s1f, s1t);
@@ -7164,7 +7194,7 @@ const SDRP_TIP = {
   meetings: 'How many meetings this SDR booked.\n\nCounts every lead whose "Meeting Generated on" date falls in the selected period. One booked meeting = 1.\n\nClick any number to see the exact leads.',
   done: 'How many of those booked meetings actually happened.\n\nCounted when the lead\'s Meeting Status starts with "Meeting Done" (any type — SQL, Nurture, Unqualified, Not Interested), OR the lead reached S1. The S1 part is a safety net: a lead cannot reach S1 without its meeting having happened, so it catches meetings whose status was never updated afterwards.',
   sqlgen: 'How many meetings produced a qualified opportunity conversation.\n\nCounted when the lead\'s Meeting Status is "Meeting Done-SQL", OR the lead status is "S1 Converted".\n\nThe second rule matters: converting a lead makes the record read-only in Salesforce, so its Meeting Status freezes at whatever it said in that moment. Some genuine SQLs are stuck reading "Meeting Scheduled" and can never be corrected — this makes sure the SDR still gets credit.',
-  s1: 'How much pipeline came out of it.\n\nThe only column NOT counted from leads: it counts OPPORTUNITIES created inside the selected period whose "SDR Owner" is this SDR.\n\nBecause of that, it can differ from the columns on the left — an opportunity created this quarter from a meeting booked last quarter still counts here.',
+  s1: 'How much pipeline came out of it.\n\nThe only column NOT counted from leads: it counts OPPORTUNITIES created inside the selected period whose "SDR Owner" is this SDR. On "All" it counts every opportunity since 1 Jan 2026, the same span as the meeting columns.\n\nBecause of that, it can differ from the columns on the left — an opportunity created this quarter from a meeting booked last quarter still counts here.',
   carried: 'Meetings you booked BEFORE this period that actually took place INSIDE it.\n\nExample: booked on 25 June (Q2), the prospect took the slot on 14 July (Q3) — it counts as Done in Q2 (the quarter you booked it) and appears here in Q3 (the quarter it happened).\n\nOnly meetings that actually happened are counted — no-shows, cancellations and reschedules are excluded.\n\nThis column exists so meetings booked late in a quarter are never invisible: "Meetings Done" counts THIS period\'s bookings, this counts the earlier bookings that landed here. There is no double-counting between the two.',
   future: 'How many booked meetings are still upcoming.\n\nCounts leads whose "Meeting Scheduled on" date is today or later (IST). It re-reads the clock every time the page loads, so it shrinks on its own as meetings pass — there is no date to maintain.\n\nThese are a subset of Meetings Generated that have not happened yet.',
 };
@@ -7185,7 +7215,7 @@ function openSdrpModal(sdr, metric) {
 // S1 cell in the SDR table opens the rich per-SDR detail modal, scoped to the
 // table's selected quarter (so the Opportunities tab matches the S1 count).
 function openSdrpS1Detail(sdr) {
-  const [f, t] = sdrpTableBounds();   // same window as the S1 column (quarter or period)
+  const [f, t] = sdrpS1Bounds();   // same window as the S1 column (quarter, period, or 1 Jan 2026 → today)
   openSdrDetailModal(sdr, f, t);
 }
 
